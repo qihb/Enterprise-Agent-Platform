@@ -5,6 +5,9 @@ import { DocumentError } from "../modules/documents/errors";
 import { DocumentService } from "../modules/documents/service";
 import { readConfig } from "./config";
 import { PgDocuments, type SqlPool } from "./repository";
+import { PgParsing } from "./parsing-repository";
+import { ParsingService } from "../modules/parsing/service";
+import { PageCrypto } from "../modules/parsing/crypto";
 
 type PoolInstance = SqlPool & { on(event: "error", handler: () => void): void };
 type PgDriver = { Pool: new (options: Record<string, unknown>) => PoolInstance };
@@ -38,4 +41,10 @@ export async function documentService() {
   const repository = new PgDocuments(globals.eapPool.pool);
   await repository.check();
   return new DocumentService(repository, new LocalStorage(config.storageDirectory, config.encryptionKey));
+}
+
+export async function parsingService() {
+  await documentService();
+  const config = readConfig();
+  return new ParsingService(new PgParsing(globals.eapPool!.pool), new PageCrypto(config.encryptionKey));
 }

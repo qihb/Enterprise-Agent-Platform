@@ -22,7 +22,7 @@ describe("资料首页", () => {
   it("未配置时明确说明不可保存，不假称已可问答", async () => {
     const html = await renderHome();
     expect(html).toContain("本地保存尚未配置");
-    expect(html).toContain("解析与问答尚未接入");
+    expect(html).toContain("解析需手动触发，问答尚未接入");
     expect(html).not.toMatch(/数据库连接成功|模型已就绪|全部服务正常/);
   });
 

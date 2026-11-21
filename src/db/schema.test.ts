@@ -23,6 +23,10 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!existing.rows[0].schema) {
       await client.query(await readFile(new URL("./migrations/001_documents.sql", import.meta.url), "utf8"));
     }
+    const parsing = await client.query<{ table: string | null }>("SELECT to_regclass('eap.document_pages')::text AS table");
+    if (!parsing.rows[0].table) {
+      await client.query(await readFile(new URL("./migrations/002_document_parsing.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -34,11 +38,11 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     await pool?.end();
   });
 
-  it("只有文档、ACL 和审计三张业务表", async () => {
+  it("保留文档、ACL、审计并新增解析任务和页面表", async () => {
     const { rows } = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'eap' ORDER BY tablename",
     );
-    expect(rows.map((row) => row.tablename)).toEqual(["audit_events", "document_acl", "documents"]);
+    expect(rows.map((row) => row.tablename)).toEqual(["audit_events", "document_acl", "document_pages", "document_parse_jobs", "documents"]);
   });
   it("默认已保存、未外发、无需清理，具有生命周期时间戳", async () => {
     const { rows } = await client.query("SELECT * FROM eap.documents WHERE id = $1", [id]);

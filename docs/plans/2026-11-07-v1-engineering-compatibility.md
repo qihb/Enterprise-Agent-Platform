@@ -238,3 +238,48 @@
 ## 执行约定
 
 只执行用户指定的步骤，每步完成后更新对应记录。第一步验收仅针对页面样式和 PDF 上传交互，不包含真实入库；第二步不借设计任务自动执行建库或迁移。当前计划不增加其他步骤。
+
+## 本轮新增范围：PDF 逐页解析、加密落库与对照预览
+
+用户明确要求按已讨论的方式实现解析、落库和预览，随后于 2026-11-19 确认“全部执行”。本节为新增范围的实施记录，不改写前两步历史记录或验收状态；此前不增加解析功能的约定仅在本节范围内被本次新要求替代。
+
+**目标**：已保存的文字型 PDF 可手动触发解析，逐页正文加密保存到 PostgreSQL；刷新或重启后仍可查看正文，并与原始 PDF 对照。
+
+**技术方案**：PDF.js 的 `pdfjs-dist`、独立 Node 后台进程、PostgreSQL 持久化任务、AES-256-GCM 加密正文。沿用现有 Next.js、React、TypeScript、`pg`、服务端固定身份和显式 ACL；不引入 Redis、ORM、云服务、OCR、检索、向量化或模型问答。
+
+**执行约定**：确认后只执行本节清单，按测试先失败、最小实现、测试通过的顺序推进；每项完成后更新记录。不提交 Git，不修改全局数据库认证，不使用未授权的敏感资料。
+
+### 实施清单
+
+- [x] 1. 核查并固定 `pdfjs-dist@6.5.438`，Apache-2.0，Node 24.11.0 实测通过；逐页提取、换行、空页、密码保护、损坏文件、超限及正文认证加密测试通过。npm 官方 registry 审计未报告 PDF.js 公告；现有 lint 链 `minimatch@10.2.6` 中等级公告另行记录，不自动扩大依赖升级范围。
+  涉及：`package.json`、`pnpm-lock.yaml`、`src/adapters/parsing/pdfjs.mjs`、`src/adapters/parsing/pdfjs.test.ts`、`src/modules/parsing/crypto.ts`、`src/modules/parsing/crypto.test.ts`。
+- [x] 2. 新增 `002_document_parsing.sql`、任务及页面仓储；测试库先见新增表断言失败，迁移及真实集成验证通过后向本机开发库应用同一迁移。原文件、原记录和已应用的 `001_documents.sql` 未修改。
+  涉及：`src/db/migrations/002_document_parsing.sql`、`src/db/parsing-repository.ts`、`src/db/parsing.integration.test.ts`、`src/db/schema.test.ts`。
+- [x] 3. 完成持久化任务与独立后台进程、60 秒超时、取消、90 秒租约、旧令牌拒绝及删除联动。真实后台入口从加密文件解析、落库、重启后不重复解析通过；截至本项完整 114 项测试通过。后台用 Node 24 TS 转换与仅限项目相对路径的解析钩子复用仓储，新增 `runner.ts`、`worker-task.ts`，不增加运行器依赖。
+  涉及：`src/modules/parsing/types.ts`、`src/modules/parsing/service.ts`、`src/modules/parsing/service.test.ts`、`src/modules/parsing/worker.mjs`、`src/modules/parsing/runner.mjs`、`src/modules/parsing/worker.test.ts`、`src/db/repository.ts`、`package.json`。
+- [x] 4. 权限、页码、解密失败、删除后拒绝及页面状态测试通过；完成触发解析、状态、单页正文接口和原 PDF / 正文对照预览。桌面双栏、手机切换已真实验证，保留现有资料库样式；生产 PDF worker 资源定位故障已修复并复验 HTTP 200。
+  涉及：`src/app/api/documents/[id]/parse/route.ts`、`src/app/api/documents/[id]/pages/[page]/route.ts`、`src/app/api/documents/[id]/file/route.ts`、`src/modules/parsing/http.test.ts`、`src/views/documents/workspace.tsx`、`src/views/documents/preview.tsx`、`src/views/documents/preview.test.tsx`、`src/app/globals.css`。
+- [x] 5. 普通测试 80 项通过、43 项数据库用例跳过；受控测试库完整 123 项通过。类型检查、零警告 lint、无警告生产构建及真实浏览器验证通过；服务重启后正文可读，删除后原文件、解析状态、正文接口均 404，密文不含样本正文。README、现有架构文档和总览已同步。
+  命令：`corepack pnpm test`、`corepack pnpm typecheck`、`corepack pnpm lint`、`corepack pnpm build`；数据库测试连接仅通过受控环境注入，绝不输出凭据。
+
+### 数据与故障规则
+
+- `document_parse_jobs`：记录文档关联、任务状态、解析器及处理规则版本、尝试次数、执行令牌、租约、完成时间和脱敏错误码。状态与文档的 `stored / deleted` 分离；同一文档仅允许一个活动任务，成功结果默认复用，失败后可手动重试。
+- `document_pages`：记录文档与任务关联、PDF 页序号、加密正文 `bytea`、字符数及 `text / no_text` 提取情况；使用约束保证页面所属文档与任务一致、页码唯一且有效。
+- 正文使用独立用途的派生密钥、每页随机 IV 和认证标签，并将文档 ID、任务 ID、页码作为认证附加数据，防止密文被换到其他页面。密钥不入库，正文不进入日志，不直接建立明文检索索引。
+- 无文字页面只标记“未提取到文本”，不自动断言是扫描件；整份无文字显示无可提取正文，部分页无文字展示缺失提示。只做文字与基础换行整理，不承诺表格、复杂版面或印刷页码还原。
+- 解析结果受总输出限额约束，完成后在短事务中重新检查文档状态、ACL 和有效执行令牌，将所有页面与完成状态一并提交；事务失败不发布半份正文。提交结果不确定时重新查询任务，不盲目覆盖或报告成功。
+- 领取任务、发布结果、读取原文件与正文均检查所属人、ACL 和文档状态。删除在文档行锁保护下取消活动任务、移除派生页面；过期执行不可发布，文档元数据和既有审计保留。
+- 预览 API 单页返回正文并使用 `no-store`；页面按纯文本显示。原 PDF 通过受控接口解密读取，浏览器加载 PDF.js 阅读组件，不依赖重新生成 PDF 或外部 CDN；此处渲染资源不属于正文落库。
+- 已实现开发限额为并发 1、最多 200 页、单次 60 秒、正文总量最多 5 MiB；子进程配置 V8 堆上限 256 MiB，并记录峰值 RSS。堆上限不是操作系统沙箱，不把本机演示当成恶意文件安全隔离。限额在无敏感样本实验中验证，不承诺容量或准确率。
+
+### 验收与当前状态
+
+- 用合成文字 PDF 验证提取、持久化、重启读取、逐页切换和原 PDF 对照；复杂中文、多栏、表格的质量另用获准真实样本核对，无样本则明确标注未测。
+- 覆盖密文篡改、页密文调换、缺失 ACL、解析中删除、进程退出后租约恢复、超时、重复触发、事务回滚及原上传下载删除回归；不清空已有数据库。
+- 本轮不新增自动备份或密钥轮换；迁移仅新增结构及所需权限，恢复方案需同时保留数据库、原文件和对应密钥，代码回退不等于数据库回退。
+- 2026-11-19 最终验证：Chrome 桌面 1440×1000、手机 390×844，三页合成 PDF 上传、手动解析、第一页与第二页原文对照、第三页无文字提示、手机切换、刷新及网页服务重启后读取通过；截图与 DOM 证据已采集，未出现框架错误覆盖层，控制台无错误或警告。文件选择器因工具路径限制未操作，上传使用合成 File 触发现有 React/XHR 流程。
+- 生产 PDF worker 资源接口最初返回 503，修复为静态限定 PDF.js 资源子目录后 HTTP 200，构建不再出现全项目文件追踪警告。本机运行依赖仓库内 `node_modules` 资源；未验证独立容器或 standalone 打包部署。
+- 开发库合成样本三页密文均不含 `Hello EAP` 明文。样本通过正常页面删除，确认文档 `deleted`、任务 `cancelled`、页面 0、`cleanup_pending=false`；三个读取接口均 404。原文档与审计保留，不清空开发库。
+- 尚未测获准真实中文、多栏、表格质量、容量性能、真实断线提交故障、备份恢复或其他浏览器。既有本机 `trust` 与固定身份限制不变；官方 registry 审计未报告 PDF.js 公告，现有 lint 链 `minimatch@10.2.6` 的中等级公告 `GHSA-g3hv-75wg-m249` 未扩大范围升级。
+- 当前状态：用户已批准全部执行，五项均已完成并验证；本轮用户验收待确认，前两步历史验收状态保持不变。未提交或推送 Git。

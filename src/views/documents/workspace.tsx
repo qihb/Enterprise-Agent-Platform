@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import type { DocumentStatus, DocumentView } from "../../modules/documents/types";
 import { MAX_PDF_BYTES } from "../../modules/documents/errors";
+
+const DocumentPreview = dynamic(() => import("./preview").then((module) => module.DocumentPreview), { ssr: false });
 
 export function validateFile(file: Pick<File, "name" | "size" | "type">): string | null {
   if (!/\.pdf$/i.test(file.name) || /[/\\\u0000-\u001f\u007f]/.test(file.name)
@@ -25,7 +28,7 @@ export function statusLabel(status: DocumentStatus, pending: boolean) {
 
 export function uploadNotice(result: { duplicate?: boolean; duplicateCleanupPending?: boolean }) {
   if (result.duplicateCleanupPending) return "这份资料已存在；本次上传副本清理待处理，已有资料不受影响。";
-  return result.duplicate ? "这份资料已存在，没有重复保存。" : "上传成功，资料已保存。解析与问答尚未接入。";
+  return result.duplicate ? "这份资料已存在，没有重复保存。" : "上传成功，资料已保存。可打开解析与预览，手动提取正文。";
 }
 
 type ApiError = { error?: { code?: string; message?: string } };
@@ -47,6 +50,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
   const [deleting, setDeleting] = useState<DocumentView | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
   const [search, setSearch] = useState("");
+  const [preview, setPreview] = useState<DocumentView | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const xhr = useRef<XMLHttpRequest | null>(null);
   const uploadLock = useRef(false);
@@ -179,7 +183,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         <div className="document-count"><strong>{count}</strong><span>已保存资料</span></div>
       </section>
       <nav className="feature-steps" aria-label="开发进度">
-        <span className="current-step">01 上传与管理</span><span>02 读取资料 · 后续</span><span>03 提问与引用 · 后续</span>
+        <span className="current-step">01 上传与管理</span><span>02 解析与预览</span><span>03 提问与引用 · 后续</span>
       </nav>
       {unavailable ? <aside className="setup-note"><strong>本地保存尚未配置</strong>
         <p>请检查专用数据库和文件加密密钥配置，配置有效后才能保存资料。</p>
@@ -214,16 +218,18 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
             <td>{formatSize(item.sizeBytes)}</td><td>{new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })}</td>
             <td><span className={`status-badge status-${item.status}`}>{statusLabel(item.status, item.cleanupPending)}</span></td>
             <td className="row-actions">{item.status !== "deleted" ? <a href={`/api/documents/${item.id}/file`}>下载</a> : null}
+              {item.status !== "deleted" ? <button className="preview-entry" onClick={() => setPreview(item)}>解析与预览</button> : null}
               <button disabled={Boolean(upload) || busyDelete} onClick={() => setDeleting(item)}>{item.cleanupPending ? "重试清理" : "删除"}</button></td></tr>)}</tbody></table></div>
           : <div className="empty-state"><span className="empty-mark" aria-hidden="true">▤</span>
             <h3>{!loaded ? "资料尚未加载" : search ? "没有匹配的资料" : "还没有资料"}</h3>
             <p>{!loaded ? "连接本地保存服务后，你的资料会显示在这里。" : search ? "换个文件名试试。" : "上传第一份 PDF，让知识有一个清晰的起点。"}</p></div>}
-        <p className="list-caption">最多展示最近 200 份记录。上传成功仅代表文件已保存，解析与问答尚未接入。</p>
+        <p className="list-caption">最多展示最近 200 份记录。上传成功仅代表已保存；解析需手动触发，问答尚未接入。</p>
       </section>
       <details className="configuration" id="configuration"><summary>本地保存需要哪些配置？</summary>
         <p>需要专用 PostgreSQL 数据库、获准安装的 pg 驱动、仓库外文件目录，以及服务端文件加密密钥。详细步骤见项目 README。</p>
         <p>服务不会自动建库或执行迁移。配置缺失时不保存文件，不调用外部 AI，也不会用示例资料代替真实结果。</p></details>
       <footer className="footnote"><span>本机单人演示 · 固定演示身份 · 不开放公网</span><span>Next.js / PostgreSQL</span></footer>
+      {preview ? <DocumentPreview key={preview.id} document={preview} onClose={() => setPreview(null)} /> : null}
       <dialog ref={dialog} className="delete-dialog" onCancel={(event) => { if (busyDelete) event.preventDefault(); else setDeleting(null); }} aria-labelledby="delete-title">
         <p className="eyebrow">资料管理</p><h2 id="delete-title">{deleting?.cleanupPending ? "重试文件清理？" : "删除这份资料？"}</h2>
         <p className="delete-filename">{deleting?.filename}</p><p>删除后资料立即不可访问。文件清理失败时可以重试。</p>

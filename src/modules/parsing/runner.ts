@@ -1,0 +1,48 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import type { ExtractedPage, ParseErrorCode } from "./types";
+import { PARSER_VERSION } from "../../db/parsing-repository";
+
+export type ParserResult = { pages: ExtractedPage[]; parserVersion: string; rssBytes: number };
+const fail = (code: ParseErrorCode) => Object.assign(new Error(code), { code });
+
+export async function runParser(bytes: Uint8Array, options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<ParserResult> {
+  if (options.signal?.aborted) throw fail("worker_failed");
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--max-old-space-size=256", fileURLToPath(new URL("./runner.mjs", import.meta.url))], {
+      env: { PATH: process.env.PATH, NODE_ENV: "production" }, stdio: ["pipe", "pipe", "ignore"],
+    });
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let failure: ParseErrorCode | undefined;
+    const stop = (code: ParseErrorCode) => { failure = code; child.kill("SIGKILL"); };
+    const abort = () => stop("worker_failed");
+    options.signal?.addEventListener("abort", abort, { once: true });
+    const timeout = setTimeout(() => stop("timeout"), options.timeoutMs ?? 60000);
+    child.stdout.on("data", (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > 32 * 1024 * 1024) stop("limit_exceeded");
+      else chunks.push(chunk);
+    });
+    child.stdin.on("error", () => {});
+    child.on("error", () => { failure = "worker_failed"; });
+    child.on("close", () => {
+      clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", abort);
+      if (failure) { reject(fail(failure)); return; }
+      try {
+        const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (["invalid_pdf", "password_required", "limit_exceeded", "worker_failed"].includes(result.error)) {
+          reject(fail(result.error)); return;
+        }
+        if (result.parserVersion !== PARSER_VERSION || !Array.isArray(result.pages)
+          || !result.pages.length || result.pages.length > 200
+          || result.pages.some((p: ExtractedPage, i: number) => p.pageNumber !== i + 1 || typeof p.text !== "string"
+            || p.extractionStatus !== (p.text ? "text" : "no_text"))
+          || result.pages.reduce((n: number, p: ExtractedPage) => n + Buffer.byteLength(p.text), 0) > 5242880) throw new Error();
+        resolve(result as ParserResult);
+      } catch { reject(fail("worker_failed")); }
+    });
+    child.stdin.end(bytes);
+  });
+}
