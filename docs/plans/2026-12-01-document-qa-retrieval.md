@@ -1,0 +1,109 @@
+# 资料问答（检索增强）· 落地计划
+
+**一句话**：上传的 PDF 解析之后，你能针对**单份资料**或**全部资料**提问，回答会标出「文件名 + 第几页」；问不到就明说「未找到」，绝不编造。
+
+---
+
+## 1. 需求描述
+
+给已解析的文字型 PDF 加问答能力：针对单份资料或全部资料提问，回答带出处（文件名 + 页码），点页码能跳到原页；没有命中时明确回「未找到」，不编造。
+
+## 2. 现状
+
+目前只有上传、列表、下载、删除，以及手动逐页解析与正文预览（迁移 `002_document_parsing.sql` 已落库）。没有分块、向量、检索和问答。
+
+## 3. 改动方式
+
+- [x] 在现有功能上修改：解析成功后追加「分块 → 嵌入 → 落库」；资料预览页新增问答入口。
+- [x] 开发新功能：小段存储表、检索与生成模块、问答接口、跨资料库问答入口。
+
+## 4. 后端设计
+
+### 4.1 表结构和字段改动
+
+- 新增迁移 `003_document_qa.sql`，新增表 `eap.document_chunks`：`document_id`、`job_id`、`page_no`、`chunk_index`、`text_cipher bytea`、`search_text text`、`char_count`、`embedding vector(512)`、`embedding_model`、`embedding_version`、`created_at`。
+- 约束与索引：唯一约束 `(document_id, chunk_index)`；HNSW（cosine）向量索引 + `pg_trgm` GIN 索引 + `(document_id, page_no)`；再给应用账号授予所需列级权限。
+- 修改：无（不改动已有 `documents`、`document_pages` 及 `001` / `002` 迁移）。
+
+### 4.2 逻辑流程
+
+1. 解析成功后，后台把每页正文按段落切成小段（相邻段带一点重叠），每段加密落库。
+2. 给每段生成「语义指纹」（embedding）并与小段一起入库；删除文档时联动清除对应小段。
+3. 提问时，先按身份 + ACL 圈定「你有权看的资料」，再在候选集内做关键词（`pg_trgm`）+ 向量（pgvector）双路召回，用 RRF 融合排序。
+4. 生成分级：L0 —— 高置信命中直接返回原文片段（不调 LLM）；L1 —— 需要理解归纳时才调可配置 LLM（OpenAI 兼容，本地/外部皆可）。
+
+### 4.3 接口设计
+
+- 新增接口：`POST /api/documents/[id]/query` —— 在单份资料内提问，返回带页码引用的答案。
+- 新增接口：`POST /api/query` —— 跨资料库提问，与单文档接口共用同一套身份 + ACL 校验。
+- 修改接口：无。单页正文解密沿用现有方式；即使 URL 带了文档 id，也要先确认当前身份对该文档可见，否则越权读密文。
+
+## 5. 前端设计
+
+### 5.1 页面样式与交互
+
+资料预览页多出一个提问框，回答里带「文件名 + 第几页」，点页码跳到那页；没命中时显示「未找到」。另加一个跨资料库提问入口，答案横跨多份资料，同样带出处；沿用现有资料库样式，桌面双栏、手机堆叠。
+
+### 5.2 是否新增页面
+
+- [ ] 新增页面：无（跨库问答入口放在现有资料库视图内）。
+- [x] 在原页面修改：`src/views/documents/preview.tsx`、`workspace.tsx`、`src/app/globals.css`。
+
+## 6. 执行清单（勾选用）
+
+### 阶段 0 · 数据模型与迁移
+- [ ] 0.1 `003_document_qa.sql`：建 `eap.document_chunks` 及索引、列级权限。
+- [ ] 0.2 迁移与约束测试（测试库先失败），再应用到测试库与开发库。
+
+### 阶段 1 · 分块、嵌入与索引
+- [ ] 1.1 可配置 Embedding 提供方：默认本地 `bge-small-zh-v1.5`（512 维），可切 API。
+- [ ] 1.2 分块策略（按页内段落切分，带重叠）与正文加密落库（AAD 绑定文档/任务/页/块）。
+- [ ] 1.3 后台解析成功后追加「分块 → 嵌入 → 落库」；删除文档时报废清除 chunks。
+
+### 阶段 2 · 检索与生成
+- [ ] 2.1 关键词路（pg_trgm）+ 向量路（pgvector），RRF 融合；先按身份 + ACL 圈定可见资料，再检索。
+- [ ] 2.2 分级生成：L0 直接返回命中片段；L1 调可配置 LLM。
+- [ ] 2.3 API：`/api/documents/[id]/query` 与 `/api/query`，复用身份 + ACL 校验，单页正文解密沿用现有方式。
+- [ ] 2.4 脱敏审计事件（不含正文/密钥；片段明文可选）。
+
+### 阶段 3 · 前端与验证
+- [ ] 3.1 预览页问答入口 + 引用页码定位；跨资料库问答入口。
+- [ ] 3.2 端到端验证：合成 PDF → 解析 → 提问 → 带引用答案；无命中返回「未找到」；桌面与手机布局。
+- [ ] 3.3 回归旧功能（上传/解析/预览/删除）；更新 README、overview、roadmap。
+
+---
+
+## 涉及文件（预计）
+- 迁移：`src/db/migrations/003_document_qa.sql`
+- 数据层：`src/db/qa-repository.ts`、`src/db/schema.test.ts`、`src/db/qa.integration.test.ts`
+- 模块：`src/modules/qa/{types,service,chunking,embedding,retrieval,answer,http}.ts` 及测试
+- 适配：`src/adapters/embedding/{local.ts,api.ts}`（可配置）
+- 后台：`src/modules/parsing/worker-task.ts`（解析成功后追加分块 + 嵌入）
+- 接口：`src/app/api/documents/[id]/query/route.ts`、`src/app/api/query/route.ts`
+- 前端：`src/views/documents/preview.tsx`、`workspace.tsx`、`src/app/globals.css`
+- 配置：`.env.local` 新增可配置项；文档 `README.md`、`docs/architecture/overview.md`、`docs/plans/iteration-roadmap.md`
+
+## 关键待授权点
+- 新增依赖 `@huggingface/transformers`（本地跑 `bge-small-zh-v1.5`，Apache-2.0；首次需联网下载模型，可预置缓存支持离线）。若不想加依赖，可改为纯 API 嵌入，但需提供本地嵌入服务地址。
+- 将 `003` 迁移应用到本机测试库 `eap_v1_test` 与开发库 `eap_v1_local`（沿用现有最小权限账号）。
+
+## 约束（不变）
+- 复用 PostgreSQL 18.6 + pgvector 0.8.7，不新增数据库；Next.js App Router；`pg` 参数化 SQL。
+- 沿用服务端固定身份与显式 ACL；审计脱敏；默认不外发数据，LLM 与 Embedding 均走可配置 API。
+
+## 已确认决策
+1. Embedding：`bge-small-zh-v1.5`，512 维。
+2. 检索：混合检索（向量 + 关键词）+ RRF 融合。
+3. 关键词路：方案 A —— 新增明文 `search_text` 列 + `pg_trgm`（列级权限保护，不返回前端）。此为对上一轮「不对密文建明文检索索引」约定的**有意放宽**。
+4. 生成：分级 —— L0 关键词/高置信命中直接返回原文片段（不调 LLM）；L1 需理解时调 LLM。
+5. 范围：单文档 + 跨资料库。
+
+## 执行约定
+本文件仅为计划；由用户指定步骤后再执行，每步先失败测试、最小实现、通过后勾选 `- [ ]`。不提交 Git、不改全局数据库认证。
+
+---
+
+## 当前状态
+- 计划待用户确认；确认后由用户指定步骤执行。
+- 已确认：Embedding = bge-small-zh-v1.5（512）；关键词路 = 方案 A；生成 = 分级 + 可配置 API；范围 = 单文档 + 跨库。
+- 待授权：新增 `@huggingface/transformers` 依赖；应用 `003` 迁移到测试库与开发库。
