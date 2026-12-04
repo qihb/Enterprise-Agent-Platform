@@ -52,8 +52,8 @@
 ## 6. 执行清单（勾选用）
 
 ### 阶段 0 · 数据模型与迁移
-- [ ] 0.1 `003_document_qa.sql`：建 `eap.document_chunks` 及索引、列级权限。
-- [ ] 0.2 迁移与约束测试（测试库先失败），再应用到测试库与开发库。
+- [x] 0.1 `003_document_qa.sql`：建 `eap.document_chunks` 及索引、列级权限。已写入 `src/db/migrations/003_document_qa.sql`：11 列（含 `embedding vector(512)`）、主键 `(document_id, chunk_index)`、FK 到 `document_parse_jobs(id, document_id)`、HNSW(cosine) + `pg_trgm` GIN + `(document_id, page_no)` 三个索引，`REVOKE ALL FROM PUBLIC` 后授予 `eap_v1_app` `SELECT/INSERT/DELETE`（无 UPDATE）。
+- [x] 0.2 迁移与约束测试（测试库先失败），再应用到测试库与开发库。先在 `src/db/schema.test.ts` 增 10 项断言并确认测试库失败；随后应用 003：测试库完整 133 项通过，开发库结构一致；`typecheck`、`lint` 通过。前置：`pgvector` 非 trusted，已由本机超级用户在两库 `public` schema 各启用一次（`CREATE EXTENSION vector`，授权后可回退）。
 
 ### 阶段 1 · 分块、嵌入与索引
 - [ ] 1.1 可配置 Embedding 提供方：默认本地 `bge-small-zh-v1.5`（512 维），可切 API。
@@ -104,6 +104,8 @@
 ---
 
 ## 当前状态
-- 计划待用户确认；确认后由用户指定步骤执行。
-- 已确认：Embedding = bge-small-zh-v1.5（512）；关键词路 = 方案 A；生成 = 分级 + 可配置 API；范围 = 单文档 + 跨库。
-- 待授权：新增 `@huggingface/transformers` 依赖；应用 `003` 迁移到测试库与开发库。
+- 用户已确认：本次从阶段 0 起、逐阶段交付；Embedding = 本地 `bge-small-zh-v1.5`（512）；关键词路 = 方案 A；生成 = 分级 + 可配置 API；范围 = 单文档 + 跨库。
+- 阶段 0 已完成：`003_document_qa.sql` 已写入并应用到 `eap_v1_test` 与 `eap_v1_local`；表约束测试从失败转为通过，完整 133 项测试、`typecheck`、`lint` 通过。
+- 待授权（进入阶段 1 前）：新增依赖 `@huggingface/transformers`（本地跑 `bge-small-zh-v1.5`，首次需联网下载模型，可预置缓存离线）。
+- 未提交 Git、未改动全局数据库认证。
+- 下一步：等用户指定执行阶段 1（分块、嵌入、索引）。

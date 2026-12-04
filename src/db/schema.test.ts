@@ -27,6 +27,10 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!parsing.rows[0].table) {
       await client.query(await readFile(new URL("./migrations/002_document_parsing.sql", import.meta.url), "utf8"));
     }
+    const qa = await client.query<{ table: string | null }>("SELECT to_regclass('eap.document_chunks')::text AS table");
+    if (!qa.rows[0].table) {
+      await client.query(await readFile(new URL("./migrations/003_document_qa.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -38,11 +42,13 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     await pool?.end();
   });
 
-  it("保留文档、ACL、审计并新增解析任务和页面表", async () => {
+  it("保留文档、ACL、审计并新增解析任务、页面表与问答分块表", async () => {
     const { rows } = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'eap' ORDER BY tablename",
     );
-    expect(rows.map((row) => row.tablename)).toEqual(["audit_events", "document_acl", "document_pages", "document_parse_jobs", "documents"]);
+    expect(rows.map((row) => row.tablename)).toEqual([
+      "audit_events", "document_acl", "document_chunks", "document_pages", "document_parse_jobs", "documents",
+    ]);
   });
   it("默认已保存、未外发、无需清理，具有生命周期时间戳", async () => {
     const { rows } = await client.query("SELECT * FROM eap.documents WHERE id = $1", [id]);
@@ -91,5 +97,78 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
       has_table_privilege('eap_v1_app','eap.audit_events','INSERT') AS append,
       has_schema_privilege('eap_v1_app','eap','CREATE') AS ddl`);
     expect(rows[0]).toEqual({ lifecycle: true, storage: false, audit: false, append: true, ddl: false });
+  });
+  it("问答分块表保存密文、检索文本与 512 维向量指纹", async () => {
+    const { rows } = await client.query<{ column_name: string; data_type: string; udt_name: string }>(
+      `SELECT column_name, data_type, udt_name FROM information_schema.columns
+        WHERE table_schema = 'eap' AND table_name = 'document_chunks' ORDER BY ordinal_position`);
+    expect(rows.map((row) => row.column_name)).toEqual([
+      "document_id", "job_id", "page_no", "chunk_index", "text_cipher", "search_text", "char_count",
+      "embedding", "embedding_model", "embedding_version", "created_at",
+    ]);
+    expect(rows.find((row) => row.column_name === "embedding")).toMatchObject({ udt_name: "vector" });
+  });
+  it("问答分块表具备向量 HNSW 与关键词 GIN 索引", async () => {
+    const { rows } = await client.query<{ indexdef: string }>(
+      "SELECT indexdef FROM pg_indexes WHERE schemaname = 'eap' AND tablename = 'document_chunks'");
+    const defs = rows.map((row) => row.indexdef).join("\n");
+    expect(defs).toContain("hnsw");
+    expect(defs).toContain("vector_cosine_ops");
+    expect(defs).toContain("gin_trgm_ops");
+  });
+  it("问答分块必须关联同一文档的解析任务，块序号在文档内唯一", async () => {
+    const jobId = randomUUID();
+    await client.query("INSERT INTO eap.document_parse_jobs (id,document_id,parser_version) VALUES ($1,$2,'test')", [jobId, id]);
+    const insert = `INSERT INTO eap.document_chunks
+      (document_id,job_id,page_no,chunk_index,text_cipher,search_text,char_count)
+      VALUES ($1,$2,$3,$4,$5,$6,$7)`;
+    await client.query(insert, [id, jobId, 1, 0, Buffer.alloc(30), "hello world", 11]);
+    await client.query("SAVEPOINT duplicate");
+    await expect(client.query(insert, [id, jobId, 1, 0, Buffer.alloc(30), "hello world", 11]))
+      .rejects.toMatchObject({ code: "23505" });
+    await client.query("ROLLBACK TO SAVEPOINT duplicate");
+    const other = randomUUID();
+    await client.query(`INSERT INTO eap.documents (id,owner_id,filename,storage_key,size_bytes,content_hash)
+      VALUES ($1,'local-demo','other.pdf',$2,50,$3)`, [other, `${other}.pdf.enc`, "b".repeat(64)]);
+    await client.query("SAVEPOINT mismatch");
+    await expect(client.query(insert, [other, jobId, 1, 1, Buffer.alloc(30), "hello world", 11]))
+      .rejects.toMatchObject({ code: "23503" });
+    await client.query("ROLLBACK TO SAVEPOINT mismatch");
+  });
+  it.each([
+    ["page_no", 0], ["page_no", 201], ["chunk_index", -1],
+    ["search_text", ""], ["char_count", 0],
+  ])("拒绝非法分块 %s 字段：%s", async (field, value) => {
+    const jobId = randomUUID();
+    await client.query("INSERT INTO eap.document_parse_jobs (id,document_id,parser_version) VALUES ($1,$2,'test')", [jobId, id]);
+    await client.query(`INSERT INTO eap.document_chunks
+      (document_id,job_id,page_no,chunk_index,text_cipher,search_text,char_count)
+      VALUES ($1,$2,1,0,$3,'hello',5)`, [id, jobId, Buffer.alloc(30)]);
+    await expect(client.query(`UPDATE eap.document_chunks SET ${field} = $1 WHERE document_id = $2`, [value, id]))
+      .rejects.toMatchObject({ code: "23514" });
+  });
+  it("拒绝过短的密文分块和不匹配维度的向量", async () => {
+    const jobId = randomUUID();
+    await client.query("INSERT INTO eap.document_parse_jobs (id,document_id,parser_version) VALUES ($1,$2,'test')", [jobId, id]);
+    const insert = `INSERT INTO eap.document_chunks
+      (document_id,job_id,page_no,chunk_index,text_cipher,search_text,char_count) VALUES ($1,$2,1,$3,$4,'hello',5)`;
+    await client.query("SAVEPOINT short");
+    await expect(client.query(insert, [id, jobId, 0, Buffer.alloc(2)])).rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT short");
+    await client.query(insert, [id, jobId, 1, Buffer.alloc(30)]);
+    await client.query("SAVEPOINT dimension");
+    await expect(client.query(
+      "UPDATE eap.document_chunks SET embedding = '[1,2,3]'::vector WHERE document_id = $1", [id]))
+      .rejects.toMatchObject({ code: "22000" });
+    await client.query("ROLLBACK TO SAVEPOINT dimension");
+  });
+  it("应用角色可读写分块，但不能更新、清空或改动结构", async () => {
+    const { rows } = await client.query(`SELECT
+      has_table_privilege('eap_v1_app','eap.document_chunks','SELECT') AS read,
+      has_table_privilege('eap_v1_app','eap.document_chunks','INSERT') AS append,
+      has_table_privilege('eap_v1_app','eap.document_chunks','DELETE') AS purge,
+      has_table_privilege('eap_v1_app','eap.document_chunks','UPDATE') AS mutate,
+      has_table_privilege('eap_v1_app','eap.document_chunks','TRUNCATE') AS wipe`);
+    expect(rows[0]).toEqual({ read: true, append: true, purge: true, mutate: false, wipe: false });
   });
 });
