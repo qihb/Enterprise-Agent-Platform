@@ -43,6 +43,7 @@ describe.skipIf(urls.some((url) => !url))("真实逐页解析落库（仅专用�
   afterEach(async () => {
     const owned = ids.splice(0);
     if (!owned.length) return;
+    await admin.query("DELETE FROM eap.document_chunks WHERE document_id = ANY($1::uuid[])", [owned]);
     await admin.query("DELETE FROM eap.document_pages WHERE document_id = ANY($1::uuid[])", [owned]);
     await admin.query("DELETE FROM eap.document_parse_jobs WHERE document_id = ANY($1::uuid[])", [owned]);
     await admin.query("DELETE FROM eap.audit_events WHERE document_id = ANY($1::uuid[])", [owned]);

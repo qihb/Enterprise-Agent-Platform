@@ -4,6 +4,10 @@ import { readConfig } from "../../db/config";
 import { PgDocuments, type SqlPool } from "../../db/repository";
 import { PgParsing } from "../../db/parsing-repository";
 import { LocalStorage } from "../../adapters/storage/local";
+import { PgQa } from "../../db/qa-repository";
+import { ChunkCrypto } from "../qa/crypto";
+import { embeddingProvider } from "../qa/embedding";
+import { indexDocument } from "../qa/indexing";
 import { PageCrypto } from "./crypto";
 import { runParser } from "./runner";
 import type { ParseErrorCode } from "./types";
@@ -27,6 +31,9 @@ export async function worker(once = false) {
     const repository = new PgParsing(pool);
     const storage = new LocalStorage(config.storageDirectory, config.encryptionKey);
     const crypto = new PageCrypto(config.encryptionKey);
+    const qa = new PgQa(pool);
+    const chunkCrypto = new ChunkCrypto(config.encryptionKey);
+    const embedder = embeddingProvider(config.embedding);
     console.log("PDF 解析后台已启动；并发 1，等待已授权任务。");
     do {
       const claim = await repository.claim();
@@ -38,6 +45,15 @@ export async function worker(once = false) {
           if (!await documents.find(claim.documentId)) continue;
           const result = await runParser(bytes, { signal: controller.signal });
           const published = await repository.publish(claim, result.pages, crypto);
+          // 索引与解析解耦：正文已落库即算成功，索引失败仅降级，不把已完成的任务改写为失败。
+          if (published) {
+            try {
+              await indexDocument(qa, chunkCrypto, embedder, { documentId: claim.documentId, jobId: claim.id,
+                pages: result.pages.map((page) => ({ pageNumber: page.pageNumber, text: page.text })) });
+            } catch {
+              console.error("分块索引未完成，逐页正文已保留。");
+            }
+          }
           console.log(`解析任务${published ? "完成" : "已停用或过期"}；峰值 RSS ${Math.round(result.rssBytes / 1048576)} MiB。`);
         } catch (error) {
           // An uncertain commit is reconciled by durable task state, never overwritten with failure.

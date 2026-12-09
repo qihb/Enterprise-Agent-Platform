@@ -7,6 +7,7 @@ export const errors = {
   storage_failed: [503, "文件保存或读取失败，请稍后重试。"],
   database_failed: [503, "数据库暂不可用，资料操作未完成。"],
   save_uncertain: [503, "保存结果尚未确认，请刷新资料列表后再重试。"],
+  embedding_failed: [503, "语义指纹生成失败，请稍后重试。"],
 } as const;
 
 export class DocumentError extends Error {

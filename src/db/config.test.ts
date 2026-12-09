@@ -37,4 +37,42 @@ describe("服务端数据库与存储配置", () => {
       expect(String(error)).not.toMatch(/fake-secret|evil\.example|bad-key/);
     }
   });
+
+  it("默认使用本地 bge-small-zh-v1.5 与仓库外缓存目录", async () => {
+    const { readConfig } = await import(modulePath);
+    const { embedding } = readConfig(valid);
+    expect(embedding).toMatchObject({
+      provider: "local", model: "Xenova/bge-small-zh-v1.5", dimensions: 512,
+      host: "https://huggingface.co", baseUrl: "", apiKey: "",
+    });
+    expect(embedding.cacheDir).toContain(".cache/enterprise-agent-platform/embeddings");
+  });
+
+  it("接受可切换的 API 语义指纹配置并去掉多余斜杠", async () => {
+    const { readConfig } = await import(modulePath);
+    const { embedding } = readConfig({ ...valid,
+      EMBEDDING_PROVIDER: "api", EMBEDDING_BASE_URL: "https://embed.example/v1/",
+      EMBEDDING_MODEL: "bge-m3", EMBEDDING_DIMENSIONS: "4", EMBEDDING_API_KEY: "k" });
+    expect(embedding).toEqual({ provider: "api", model: "bge-m3", dimensions: 4,
+      host: "https://huggingface.co", baseUrl: "https://embed.example/v1", apiKey: "k",
+      cacheDir: embedding.cacheDir });
+  });
+
+  it.each([
+    { EMBEDDING_PROVIDER: "remote" },
+    { EMBEDDING_PROVIDER: "api" },
+    { EMBEDDING_DIMENSIONS: "0" },
+    { EMBEDDING_DIMENSIONS: "4.5" },
+    { EMBEDDING_MODEL: "bad model" },
+    { EMBEDDING_HOST: "ftp://mirror.example" },
+    { EMBEDDING_CACHE_DIR: "relative/cache" },
+  ])("拒绝无效的语义指纹配置 %j", async (overrides) => {
+    const { readConfig } = await import(modulePath);
+    try {
+      readConfig({ ...valid, ...overrides });
+      expect.fail("必须拒绝无效配置");
+    } catch (error) {
+      expect(error).toMatchObject({ code: "not_configured" });
+    }
+  });
 });

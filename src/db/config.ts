@@ -2,6 +2,17 @@ import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative } from "node:path";
 import { DocumentError } from "../modules/documents/errors";
 
+export type EmbeddingProviderName = "local" | "api";
+export type EmbeddingConfig = {
+  provider: EmbeddingProviderName;
+  model: string;
+  dimensions: number;
+  host: string;
+  cacheDir: string;
+  baseUrl: string;
+  apiKey: string;
+};
+
 export function databaseUrl(value: string | undefined) {
   try {
     const url = new URL(value ?? "");
@@ -17,6 +28,35 @@ export function databaseUrl(value: string | undefined) {
   }
 }
 
+function httpUrl(value: string, allowEmpty = false) {
+  if (!value && allowEmpty) return "";
+  try {
+    const url = new URL(value);
+    if (!["http:", "https:"].includes(url.protocol)) throw new Error();
+    return value.replace(/\/+$/, "");
+  } catch {
+    throw new DocumentError("not_configured");
+  }
+}
+
+export function embeddingConfig(env: Record<string, string | undefined> = process.env): EmbeddingConfig {
+  const provider = env.EMBEDDING_PROVIDER?.trim() || "local";
+  if (provider !== "local" && provider !== "api") throw new DocumentError("not_configured");
+  const model = env.EMBEDDING_MODEL?.trim() || "Xenova/bge-small-zh-v1.5";
+  const dimensions = Number(env.EMBEDDING_DIMENSIONS?.trim() || "512");
+  const cacheDir = env.EMBEDDING_CACHE_DIR?.trim()
+    || join(homedir(), ".cache/enterprise-agent-platform/embeddings");
+  if (!model || model.length > 200 || /\s/.test(model)
+    || !Number.isInteger(dimensions) || dimensions < 1 || dimensions > 4096 || !isAbsolute(cacheDir)) {
+    throw new DocumentError("not_configured");
+  }
+  const host = httpUrl(env.EMBEDDING_HOST?.trim() || "https://huggingface.co");
+  const baseUrl = httpUrl(env.EMBEDDING_BASE_URL?.trim() ?? "", true);
+  if (provider === "api" && !baseUrl) throw new DocumentError("not_configured");
+  return { provider, model, dimensions, host, cacheDir: normalize(cacheDir),
+    baseUrl, apiKey: env.EMBEDDING_API_KEY ?? "" };
+}
+
 export function readConfig(env: Record<string, string | undefined> = process.env) {
   const connectionString = databaseUrl(env.DATABASE_URL);
   const encryptionKey = env.DOCUMENT_ENCRYPTION_KEY ?? "";
@@ -26,5 +66,6 @@ export function readConfig(env: Record<string, string | undefined> = process.env
     || inside === "" || (!inside.startsWith("..") && !isAbsolute(inside))) {
     throw new DocumentError("not_configured");
   }
-  return { connectionString, encryptionKey, storageDirectory: normalize(directory) };
+  return { connectionString, encryptionKey, storageDirectory: normalize(directory),
+    embedding: embeddingConfig(env) };
 }

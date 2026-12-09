@@ -109,6 +109,7 @@ export class PgDocuments implements DocumentRepository {
         execution_token=NULL,lease_until=NULL,page_count=0,error_code=NULL,
         completed_at=now(),updated_at=now() WHERE document_id=$1 AND status<>'cancelled'`, [id]);
       await client.query("DELETE FROM eap.document_pages WHERE document_id=$1", [id]);
+      await client.query("DELETE FROM eap.document_chunks WHERE document_id=$1", [id]);
       // Serialize first deletion; retries retain the original timestamp and audit event.
       if (current.rows[0].status === "deleted") return current.rows[0];
       const { rows } = await client.query<DocumentRecord>(`UPDATE eap.documents d
