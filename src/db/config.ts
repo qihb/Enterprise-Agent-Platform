@@ -13,6 +13,13 @@ export type EmbeddingConfig = {
   apiKey: string;
 };
 
+// 生成（L1）用的外部大模型，OpenAI 兼容；密钥留空即视为未启用，不影响其余功能。
+export type LlmConfig = {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+};
+
 export function databaseUrl(value: string | undefined) {
   try {
     const url = new URL(value ?? "");
@@ -57,6 +64,16 @@ export function embeddingConfig(env: Record<string, string | undefined> = proces
     baseUrl, apiKey: env.EMBEDDING_API_KEY ?? "" };
 }
 
+export function llmConfig(env: Record<string, string | undefined> = process.env): LlmConfig {
+  const model = env.DEEPSEEK_MODEL?.trim() || "deepseek-chat";
+  if (!model || model.length > 200 || /\s/.test(model)) throw new DocumentError("not_configured");
+  return {
+    baseUrl: httpUrl(env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com"),
+    model,
+    apiKey: env.DEEPSEEK_API_KEY?.trim() ?? "",
+  };
+}
+
 export function readConfig(env: Record<string, string | undefined> = process.env) {
   const connectionString = databaseUrl(env.DATABASE_URL);
   const encryptionKey = env.DOCUMENT_ENCRYPTION_KEY ?? "";
@@ -67,5 +84,5 @@ export function readConfig(env: Record<string, string | undefined> = process.env
     throw new DocumentError("not_configured");
   }
   return { connectionString, encryptionKey, storageDirectory: normalize(directory),
-    embedding: embeddingConfig(env) };
+    embedding: embeddingConfig(env), llm: llmConfig(env) };
 }

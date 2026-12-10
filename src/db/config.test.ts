@@ -58,6 +58,32 @@ describe("服务端数据库与存储配置", () => {
       cacheDir: embedding.cacheDir });
   });
 
+  it("默认使用 DeepSeek 外部接口，密钥留空即视为未启用", async () => {
+    const { readConfig } = await import(modulePath);
+    const { llm } = readConfig(valid);
+    expect(llm).toEqual({ baseUrl: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "" });
+  });
+
+  it("接受 DeepSeek 覆盖配置并去掉多余斜杠", async () => {
+    const { readConfig } = await import(modulePath);
+    const { llm } = readConfig({ ...valid,
+      DEEPSEEK_BASE_URL: "https://api.deepseek.com/v1/", DEEPSEEK_MODEL: "deepseek-reasoner", DEEPSEEK_API_KEY: "  sk-test  " });
+    expect(llm).toEqual({ baseUrl: "https://api.deepseek.com/v1", model: "deepseek-reasoner", apiKey: "sk-test" });
+  });
+
+  it.each([
+    { DEEPSEEK_MODEL: "bad model" },
+    { DEEPSEEK_BASE_URL: "ftp://llm.example" },
+  ])("拒绝无效的外部大模型配置 %j", async (overrides) => {
+    const { readConfig } = await import(modulePath);
+    try {
+      readConfig({ ...valid, ...overrides });
+      expect.fail("必须拒绝无效配置");
+    } catch (error) {
+      expect(error).toMatchObject({ code: "not_configured" });
+    }
+  });
+
   it.each([
     { EMBEDDING_PROVIDER: "remote" },
     { EMBEDDING_PROVIDER: "api" },
