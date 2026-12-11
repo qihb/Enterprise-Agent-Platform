@@ -31,6 +31,12 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!qa.rows[0].table) {
       await client.query(await readFile(new URL("./migrations/003_document_qa.sql", import.meta.url), "utf8"));
     }
+    const audit = await client.query<{ present: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'audit_events_document_required'
+        AND conrelid = 'eap.audit_events'::regclass) AS present`);
+    if (!audit.rows[0].present) {
+      await client.query(await readFile(new URL("./migrations/004_document_qa_audit.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -88,6 +94,22 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     const insert = "INSERT INTO eap.audit_events (id,event_type,actor_id,document_id) VALUES ($1,'document.uploaded','local-demo',$2)";
     await client.query(insert, [randomUUID(), id]);
     await expect(client.query(insert, [randomUUID(), id])).rejects.toMatchObject({ code: "23505" });
+  });
+  it("问答事件可重复记录，且跨库事件允许没有关联文档", async () => {
+    const insert = "INSERT INTO eap.audit_events (id,event_type,actor_id,document_id) VALUES ($1,'document.queried','local-demo',$2)";
+    await client.query(insert, [randomUUID(), id]);
+    await client.query(insert, [randomUUID(), id]);
+    await expect(client.query(insert, [randomUUID(), null])).resolves.toBeDefined();
+  });
+  it("生命周期事件必须关联文档", async () => {
+    await expect(client.query(
+      "INSERT INTO eap.audit_events (id,event_type,actor_id,document_id) VALUES ($1,'document.deleted','local-demo',$2)",
+      [randomUUID(), null])).rejects.toMatchObject({ code: "23514" });
+  });
+  it("拒绝未知的审计事件类型", async () => {
+    await expect(client.query(
+      "INSERT INTO eap.audit_events (id,event_type,actor_id,document_id) VALUES ($1,'document.shared','local-demo',$2)",
+      [randomUUID(), id])).rejects.toMatchObject({ code: "23514" });
   });
   it("应用角色只能改生命周期字段，不能改正文定位或审计", async () => {
     const { rows } = await client.query(`SELECT

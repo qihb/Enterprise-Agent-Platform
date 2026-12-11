@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DocumentError, LOCAL_OWNER } from "../modules/documents/errors";
 import { CHUNK_MAX_COUNT } from "../modules/qa/chunking";
 import type { ChunkCrypto } from "../modules/qa/crypto";
@@ -11,6 +12,34 @@ export type ChunkBatch = {
   embeddingModel: string | null;
   embeddingVersion: string | null;
 };
+
+// 召回命中：携带解密所需的定位信息与引文用的文件名，正文仍以密文返回，由上层按需解密。
+export type ChunkHit = {
+  documentId: string;
+  jobId: string;
+  pageNumber: number;
+  chunkIndex: number;
+  filename: string;
+  textCipher: Buffer;
+};
+export type KeywordHit = ChunkHit & { similarity: number };
+export type VectorHit = ChunkHit & { distance: number };
+export type RecallInput = { documentId?: string | null; limit: number };
+
+export const RECALL_LIMIT_MAX = 100;
+
+const hitFields = `c.document_id AS "documentId", c.job_id AS "jobId", c.page_no AS "pageNumber",
+  c.chunk_index AS "chunkIndex", c.text_cipher AS "textCipher", d.filename AS "filename"`;
+const hitJoins = `FROM eap.document_chunks c
+  JOIN eap.documents d ON d.id = c.document_id
+  JOIN eap.document_acl a ON a.document_id = c.document_id`;
+// 先按身份 + ACL 圈定有权查看的资料（$2 为固定本机身份），再在候选集内召回。
+const hitVisible = `d.owner_id = $2 AND d.status = 'stored' AND a.subject_id = $2 AND a.can_read`;
+const hitScope = `($3::uuid IS NULL OR c.document_id = $3::uuid)`;
+
+function assertRecall(limit: number) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > RECALL_LIMIT_MAX) throw new DocumentError("database_failed");
+}
 
 export class PgQa {
   constructor(private readonly pool: SqlPool) {}
@@ -31,6 +60,16 @@ export class PgQa {
       if (committing) throw new DocumentError("save_uncertain");
       throw error instanceof DocumentError ? error : new DocumentError("database_failed");
     } finally { client?.release(destroy); }
+  }
+
+  private async read<T>(run: (client: SqlConnection) => Promise<T>): Promise<T> {
+    let client: SqlConnection | undefined;
+    try {
+      client = await this.pool.connect();
+      return await run(client);
+    } catch (error) {
+      throw error instanceof DocumentError ? error : new DocumentError("database_failed");
+    } finally { client?.release(); }
   }
 
   private async accessible(client: SqlConnection, id: string) {
@@ -70,6 +109,60 @@ export class PgQa {
         ]);
       }
       return true;
+    });
+  }
+
+  // 单文档问答前的可见性确认：无权查看的资料一律按不存在处理，避免越权读取正文密文。
+  async canRead(documentId: string): Promise<boolean> {
+    return this.read(async (client) => {
+      const { rows } = await client.query<{ id: string }>(`SELECT d.id FROM eap.documents d
+        JOIN eap.document_acl a ON a.document_id = d.id
+        WHERE d.id = $1 AND d.owner_id = $2 AND d.status = 'stored' AND a.subject_id = $2 AND a.can_read`,
+      [documentId, LOCAL_OWNER]);
+      return Boolean(rows[0]);
+    });
+  }
+
+  // 问答审计：只记录事件与作用范围（documentId 为 null 表示跨资料库），
+  // 不含问题正文、检索片段明文或任何密钥。
+  async recordQuery(documentId: string | null) {
+    return this.tx(async (client) => {
+      await client.query(`INSERT INTO eap.audit_events (id, event_type, actor_id, document_id)
+        VALUES ($1,'document.queried',$2,$3)`, [randomUUID(), LOCAL_OWNER, documentId]);
+    });
+  }
+
+  // 关键词路：按 pg_trgm 相似度排序取候选。中文短查询在 trigram 归一化下分数天然偏低，
+  // 故不加相似度阈值过滤，改由上层 RRF 融合与向量路共同决定最终排序。
+  async keywordHits(input: RecallInput & { query: string }): Promise<KeywordHit[]> {
+    assertRecall(input.limit);
+    return this.read(async (client) => {
+      const { rows } = await client.query<KeywordHit>(`SELECT ${hitFields},
+        similarity(c.search_text, $1) AS "similarity"
+        ${hitJoins}
+        WHERE ${hitVisible} AND ${hitScope}
+        ORDER BY "similarity" DESC, c.document_id, c.chunk_index
+        LIMIT $4`, [input.query, LOCAL_OWNER, input.documentId ?? null, input.limit]);
+      return rows;
+    });
+  }
+
+  // 向量路：按余弦距离取候选；无嵌入的分块自然被排除。
+  async vectorHits(input: RecallInput & { embedding: number[] }): Promise<VectorHit[]> {
+    assertRecall(input.limit);
+    if (!Array.isArray(input.embedding) || input.embedding.length < 1 || input.embedding.length > 4096
+      || !input.embedding.every((value) => Number.isFinite(value))) {
+      throw new DocumentError("database_failed");
+    }
+    const vector = `[${input.embedding.join(",")}]`;
+    return this.read(async (client) => {
+      const { rows } = await client.query<VectorHit>(`SELECT ${hitFields},
+        c.embedding <=> $1::vector AS "distance"
+        ${hitJoins}
+        WHERE ${hitVisible} AND c.embedding IS NOT NULL AND ${hitScope}
+        ORDER BY "distance", c.document_id, c.chunk_index
+        LIMIT $4`, [vector, LOCAL_OWNER, input.documentId ?? null, input.limit]);
+      return rows;
     });
   }
 }

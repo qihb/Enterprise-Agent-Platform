@@ -38,6 +38,8 @@ describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试�
     app = new Pool({ connectionString: urls[1], max: 3, statement_timeout: 5000 });
   });
   afterEach(async () => {
+    // 跨库问答审计没有关联文档，无法按 id 归并清理，单独回收问答事件。
+    await admin.query("DELETE FROM eap.audit_events WHERE event_type = 'document.queried'");
     const owned = ids.splice(0);
     if (!owned.length) return;
     await admin.query("DELETE FROM eap.document_chunks WHERE document_id = ANY($1::uuid[])", [owned]);
@@ -142,5 +144,87 @@ describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试�
     await new PgDocuments(app).markDeleted(id);
     expect((await admin.query<{ n: number }>("SELECT count(*)::int AS n FROM eap.document_chunks WHERE document_id = $1", [id])).rows[0].n).toBe(0);
     expect((await admin.query<{ status: string }>("SELECT status FROM eap.documents WHERE id = $1", [id])).rows[0].status).toBe("deleted");
+  });
+
+  it("关键词路只召回有权查看的资料，并按相似度返回候选", async () => {
+    const visible = await document();
+    const hidden = await document(false);
+    const token = randomUUID().slice(0, 8);
+    const text = `${token} 苹果 香蕉`;
+    // 有权查看的资料走应用写入路径；无权查看的资料由管理员直接写入等价分块，验证 ACL 仍将其排除。
+    const job = await new PgParsing(app).enqueue(visible);
+    await (await repository()).replaceChunks({ documentId: visible, jobId: job.id,
+      chunks: [{ pageNumber: 1, chunkIndex: 0, text, embedding: null }],
+      embeddingModel: null, embeddingVersion: null }, crypto);
+    const hiddenJob = await admin.query<{ id: string }>(`INSERT INTO eap.document_parse_jobs (id,document_id,parser_version)
+      VALUES ($1,$2,'test') RETURNING id`, [randomUUID(), hidden]);
+    await admin.query(`INSERT INTO eap.document_chunks
+      (document_id,job_id,page_no,chunk_index,text_cipher,search_text,char_count) VALUES ($1,$2,1,0,$3,$4,$5)`,
+    [hidden, hiddenJob.rows[0].id, crypto.encrypt(text, { documentId: hidden, jobId: hiddenJob.rows[0].id, pageNumber: 1, chunkIndex: 0 }), text, [...text].length]);
+    const hits = await (await repository()).keywordHits({ query: token, limit: 10 });
+    expect(hits.map((hit: { documentId: string }) => hit.documentId)).toEqual([visible]);
+    expect(hits[0]).toMatchObject({ pageNumber: 1, chunkIndex: 0, filename: "qa-test.pdf" });
+    expect(hits[0].similarity).toBeGreaterThan(0);
+    expect(hits[0].textCipher).toBeInstanceOf(Buffer);
+  });
+
+  it("向量路按距离排序，无嵌入分块被排除", async () => {
+    const id = await document();
+    const job = await new PgParsing(app).enqueue(id);
+    await (await repository()).replaceChunks({ documentId: id, jobId: job.id,
+      chunks: [embedded(1, 0, "近邻"), { pageNumber: 1, chunkIndex: 1, text: "关键词块", embedding: null }, embedded(1, 2, "远邻")],
+      embeddingModel: "m", embeddingVersion: "v" }, crypto);
+    const hits = await (await repository()).vectorHits({ embedding: vector(0), limit: 10, documentId: id });
+    expect(hits.map((hit: { chunkIndex: number }) => hit.chunkIndex)).toEqual([0, 2]);
+    expect(hits[0].distance).toBeLessThan(hits[1].distance);
+  });
+
+  it("限定 documentId 时只在该文档内召回", async () => {
+    const a = await document();
+    const b = await document();
+    const token = randomUUID().slice(0, 8);
+    for (const id of [a, b]) {
+      const job = await new PgParsing(app).enqueue(id);
+      await (await repository()).replaceChunks({ documentId: id, jobId: job.id,
+        chunks: [{ pageNumber: 1, chunkIndex: 0, text: `${token} 共享关键词`, embedding: null }],
+        embeddingModel: null, embeddingVersion: null }, crypto);
+    }
+    const hits = await (await repository()).keywordHits({ query: token, limit: 10, documentId: a });
+    expect(hits.map((hit: { documentId: string }) => hit.documentId)).toEqual([a]);
+  });
+
+  it("拒绝越界的候选数量与非有限向量", async () => {
+    const repo = await repository();
+    await expect(repo.keywordHits({ query: "x", limit: 0 })).rejects.toMatchObject({ code: "database_failed" });
+    await expect(repo.keywordHits({ query: "x", limit: 101 })).rejects.toMatchObject({ code: "database_failed" });
+    await expect(repo.vectorHits({ embedding: [Number.NaN], limit: 5 })).rejects.toMatchObject({ code: "database_failed" });
+    await expect(repo.vectorHits({ embedding: [0.1], limit: 101 })).rejects.toMatchObject({ code: "database_failed" });
+  });
+
+  it("可见性确认只认本机身份有权查看的资料", async () => {
+    const visible = await document();
+    const hidden = await document(false);
+    const repo = await repository();
+    expect(await repo.canRead(visible)).toBe(true);
+    expect(await repo.canRead(hidden)).toBe(false);
+    expect(await repo.canRead(randomUUID())).toBe(false);
+  });
+
+  it("问答审计只记录事件与范围，可重复写入且支持跨库（无文档），不含正文列", async () => {
+    const id = await document();
+    const repo = await repository();
+    await repo.recordQuery(id);
+    await repo.recordQuery(id);
+    await repo.recordQuery(null);
+    const rows = await admin.query<{ document_id: string | null; actor_id: string }>(
+      "SELECT document_id, actor_id FROM eap.audit_events WHERE event_type = 'document.queried'");
+    expect(rows.rows.filter((row) => row.document_id === id)).toHaveLength(2);
+    expect(rows.rows.some((row) => row.document_id === null)).toBe(true);
+    expect(rows.rows.every((row) => row.actor_id === "local-demo")).toBe(true);
+    const columns = await admin.query<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'eap' AND table_name = 'audit_events' ORDER BY ordinal_position`);
+    expect(columns.rows.map((row) => row.column_name))
+      .toEqual(["id", "format_version", "event_type", "actor_id", "document_id", "created_at"]);
   });
 });

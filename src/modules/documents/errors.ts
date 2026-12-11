@@ -8,6 +8,8 @@ export const errors = {
   database_failed: [503, "数据库暂不可用，资料操作未完成。"],
   save_uncertain: [503, "保存结果尚未确认，请刷新资料列表后再重试。"],
   embedding_failed: [503, "语义指纹生成失败，请稍后重试。"],
+  invalid_query: [400, "请输入 1–200 字的有效问题。"],
+  llm_failed: [503, "答案生成失败，请稍后重试。"],
 } as const;
 
 export class DocumentError extends Error {

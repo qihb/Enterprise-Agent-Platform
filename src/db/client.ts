@@ -8,6 +8,11 @@ import { PgDocuments, type SqlPool } from "./repository";
 import { PgParsing } from "./parsing-repository";
 import { ParsingService } from "../modules/parsing/service";
 import { PageCrypto } from "../modules/parsing/crypto";
+import { PgQa } from "./qa-repository";
+import { ChunkCrypto } from "../modules/qa/crypto";
+import { embeddingProvider } from "../modules/qa/embedding";
+import { llmProvider } from "../modules/qa/llm";
+import { QaService } from "../modules/qa/service";
 
 type PoolInstance = SqlPool & { on(event: "error", handler: () => void): void };
 type PgDriver = { Pool: new (options: Record<string, unknown>) => PoolInstance };
@@ -47,4 +52,15 @@ export async function parsingService() {
   await documentService();
   const config = readConfig();
   return new ParsingService(new PgParsing(globals.eapPool!.pool), new PageCrypto(config.encryptionKey));
+}
+
+export async function qaService() {
+  await documentService();
+  const config = readConfig();
+  return new QaService(
+    new PgQa(globals.eapPool!.pool),
+    new ChunkCrypto(config.encryptionKey),
+    embeddingProvider(config.embedding),
+    llmProvider(config.llm),
+  );
 }
