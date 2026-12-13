@@ -1,4 +1,5 @@
 import type { SavedFile } from "../../adapters/storage/local";
+import type { ParseStatus } from "../parsing/types";
 
 export type DocumentStatus = "stored" | "deleted";
 export type DocumentRecord = SavedFile & {
@@ -10,7 +11,8 @@ export type DocumentRecord = SavedFile & {
   status: DocumentStatus;
   cleanupPending: boolean;
 };
-export type DocumentView = Pick<DocumentRecord, "id" | "filename" | "sizeBytes" | "createdAt" | "status" | "cleanupPending">;
+export type DocumentView = Pick<DocumentRecord, "id" | "filename" | "sizeBytes" | "createdAt" | "status" | "cleanupPending">
+  & { parseStatus: ParseStatus | null };
 
 export interface DocumentRepository {
   create(record: SavedFile & { filename: string; ownerId: string }): Promise<{ document: DocumentRecord; duplicate: boolean }>;
@@ -20,7 +22,8 @@ export interface DocumentRepository {
   finishCleanup(id: string): Promise<void>;
 }
 
-export function documentView(record: DocumentRecord): DocumentView {
+// list() 会附带解析任务状态；其余读写路径不带该列，缺省即「尚未解析」。
+export function documentView(record: DocumentRecord & { parseStatus?: ParseStatus | null }): DocumentView {
   const { id, filename, sizeBytes, createdAt, status, cleanupPending } = record;
-  return { id, filename, sizeBytes, createdAt, status, cleanupPending: Boolean(cleanupPending) };
+  return { id, filename, sizeBytes, createdAt, status, cleanupPending: Boolean(cleanupPending), parseStatus: record.parseStatus ?? null };
 }

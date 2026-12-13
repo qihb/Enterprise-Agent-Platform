@@ -2,19 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { completed, type PageView, type ParseJob, type ParseStatus } from "../../modules/parsing/types";
+import { completed, type PageView, type ParseJob } from "../../modules/parsing/types";
+import { parseLabel } from "../../modules/parsing/labels";
 import type { DocumentView } from "../../modules/documents/types";
 import { QuestionPanel, type Citation } from "./qa-panel";
 
 const PdfCanvas = dynamic(() => import("./pdf-canvas").then((module) => module.PdfCanvas), {
   ssr: false, loading: () => <p>正在加载 PDF 阅读组件…</p>,
 });
-export function parseLabel(status: ParseStatus | null) {
-  return status === null ? "尚未解析" : {
-    queued: "等待解析", running: "解析中", succeeded: "解析完成",
-    partial: "部分页面未提取到文本", no_text: "未提取到正文", failed: "解析失败", cancelled: "解析已取消",
-  }[status];
-}
 const errorMessages = {
   invalid_pdf: "PDF 损坏或无法读取，请核对原文件。",
   password_required: "PDF 需要密码，本轮不支持密码输入。",

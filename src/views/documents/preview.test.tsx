@@ -2,9 +2,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 const modulePath = "./preview";
+const labelPath = "../../modules/parsing/labels";
 describe("解析正文预览", () => {
   it("所有状态区分未解析、失败、部分提取和无正文", async () => {
-    const { parseLabel } = await import(modulePath);
+    const { parseLabel } = await import(labelPath);
     expect(parseLabel(null)).toBe("尚未解析");
     expect(parseLabel("queued")).toBe("等待解析");
     expect(parseLabel("running")).toBe("解析中");

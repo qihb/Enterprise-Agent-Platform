@@ -108,9 +108,10 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .document-count { display: flex; flex-direction: column; text-align: right; }
 .document-count strong { font-family: Baskerville, serif; font-size: 48px; font-weight: 400; line-height: 1.1; }
 .document-count span { color: var(--muted); font-size: 11px; }
-.feature-steps { display: flex; gap: 32px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; margin-bottom: 24px; }
-.feature-steps > span { padding: 12px 0; }
-.feature-steps .current-step { border-bottom: 2px solid var(--accent); color: var(--accent); font-weight: 600; }
+.feature-steps { display: flex; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; margin-bottom: 24px; }
+.feature-steps .step { display: inline-flex; align-items: center; gap: 7px; padding: 12px 0; }
+.feature-steps .step:not(:last-child)::after { content: "—"; margin: 0 20px; color: var(--line); }
+.feature-steps .step-index { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
 .setup-note { border: 1px solid #e1d6bd; background: #f0eadd; padding: 15px 20px; margin-bottom: 24px; display: grid; grid-template-columns: 1fr auto; column-gap: 16px; font-size: 12px; }
 .setup-note strong { font-size: 13px; }
 .setup-note p { grid-column: 1; margin: 4px 0 0; color: #6c624d; }
@@ -132,6 +133,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .upload-progress button { background: none; border: 0; color: var(--muted); white-space: nowrap; }
 .operation-notice { min-height: 22px; margin: 12px 0 20px; font-size: 12px; color: var(--accent); }
 .operation-notice.visible { padding: 9px 12px; background: #e5ebdf; border-left: 2px solid var(--accent); }
+.parse-guide { margin: 0 0 16px; padding: 10px 14px; font-size: 12px; color: var(--accent); background: #e5ebdf; border-left: 2px solid var(--accent); }
 .list-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .list-heading h2 { margin: 0; font-size: 17px; }
 .list-heading h2 > span { font-family: Menlo, monospace; font-size: 11px; color: var(--muted); margin-left: 12px; }
@@ -152,9 +154,14 @@ td:first-child { min-width: 200px; max-width: 330px; }
 .pdf-label { display: inline-block; color: #705947; font: 9px Menlo, monospace; padding: 3px; border: 1px solid #d5c5b7; margin-right: 10px; vertical-align: middle; }
 .status-badge { color: var(--accent); background: #e5ebdf; padding: 3px 7px; white-space: nowrap; font-size: 10px; }
 .status-failed, .status-deleted { background: #eee1d5; color: #815534; }
+.status-badge.parse-idle { background: #e7e7e0; color: #6f7869; }
+.status-badge.parse-active { background: #e6e2cf; color: #6b6236; }
+.status-badge.parse-warn { background: #eee1d5; color: #815534; }
+.status-badge.parse-failed { background: #eed9d2; color: #85513e; }
 .row-actions { white-space: nowrap; }
 .row-actions a, .row-actions button { background: none; border: 0; color: var(--muted); padding: 0; text-decoration: none; font-size: 11px; margin-right: 12px; }
 .row-actions button { color: #8d5441; }
+.row-actions .parse-start { color: var(--accent); font-weight: 600; }
 .configuration { scroll-margin-top: 20px; border-top: 1px solid var(--line); padding: 16px 0; font-size: 12px; color: var(--muted); }
 .configuration summary { cursor: pointer; color: var(--ink); }
 .configuration p { max-width: 760px; }
@@ -170,7 +177,8 @@ td:first-child { min-width: 200px; max-width: 330px; }
 @media (max-width: 640px) {
   .document-intro { padding: 36px 0 24px; }
   .document-count strong { font-size: 38px; }
-  .feature-steps { gap: 18px; font-size: 10px; }
+  .feature-steps { font-size: 10px; }
+  .feature-steps .step:not(:last-child)::after { margin: 0 12px; }
   .setup-note { grid-template-columns: 1fr; padding: 14px; }
   .setup-note a { grid-row: auto; grid-column: 1; margin-top: 8px; }
   .upload-zone { padding: 22px; flex-wrap: wrap; gap: 16px; }

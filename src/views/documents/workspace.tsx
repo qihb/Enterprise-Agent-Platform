@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import type { DocumentStatus, DocumentView } from "../../modules/documents/types";
+import type { ParseStatus } from "../../modules/parsing/types";
+import { parseLabel } from "../../modules/parsing/labels";
 import { MAX_PDF_BYTES } from "../../modules/documents/errors";
 import { QuestionPanel, type Citation } from "./qa-panel";
 
@@ -25,6 +27,20 @@ export function formatSize(bytes: number) {
 export function statusLabel(status: DocumentStatus, pending: boolean) {
   if (status === "deleted") return pending ? "已停用 · 待清理" : "已删除";
   return "已保存";
+}
+
+// 解析徽章配色：沿用 status-badge 基础样式，仅按状态调色。
+export function parseTone(status: ParseStatus | null) {
+  if (status === null || status === "cancelled") return "parse-idle";
+  if (status === "queued" || status === "running") return "parse-active";
+  if (status === "partial" || status === "no_text") return "parse-warn";
+  if (status === "failed") return "parse-failed";
+  return "parse-ok";
+}
+
+// 未解析或上次失败的资料才需要列表内发起解析。
+export function canStartParse(status: ParseStatus | null) {
+  return status === null || status === "failed";
 }
 
 export function uploadNotice(result: { duplicate?: boolean; duplicateCleanupPending?: boolean }) {
@@ -50,6 +66,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
   const [dragging, setDragging] = useState(false);
   const [deleting, setDeleting] = useState<DocumentView | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
+  const [parseBusyId, setParseBusyId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [preview, setPreview] = useState<{ document: DocumentView; page: number } | null>(null);
   const [crossQuestion, setCrossQuestion] = useState("");
@@ -114,6 +131,21 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     else dialog.current?.close();
   }, [deleting]);
 
+  // 列表内有任务在排队或解析时轮询刷新，全部结束后自动停止。
+  const parsing = items.some((item) => item.parseStatus === "queued" || item.parseStatus === "running");
+  useEffect(() => {
+    if (!parsing) return;
+    const controller = new AbortController();
+    const tick = async () => {
+      try {
+        const result = await fetchList(AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]));
+        if (!controller.signal.aborted && result.ok && Array.isArray(result.data.documents)) setItems(result.data.documents);
+      } catch { /* 保留上一次列表，下一轮再试 */ }
+    };
+    const timer = setInterval(() => void tick(), 2000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [parsing]);
+
   function select(file: File | undefined) {
     if (!file || uploadLock.current) return;
     const invalid = validateFile(file);
@@ -171,6 +203,24 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     }
   }
 
+  async function startParse(item: DocumentView) {
+    if (parseBusyId) return;
+    setParseBusyId(item.id);
+    try {
+      const response = await fetch(`/api/documents/${item.id}/parse`, {
+        method: "POST", signal: AbortSignal.timeout(10000),
+      });
+      const data = await response.json() as ApiError;
+      if (!response.ok) { setNotice(data.error?.message ?? "解析请求未完成，请重试。"); return; }
+      await load();
+      setNotice("已提交解析，可在列表中查看进度。");
+    } catch {
+      setNotice("连接中断，请刷新列表确认解析状态。");
+    } finally {
+      setParseBusyId(null);
+    }
+  }
+
   // 点跨库问答的出处：打开对应资料预览并定位到目标页，需按 id 找到列表里的资料以沿用完整视图。
   function openCitation(citation: Citation) {
     const item = items.find((entry) => entry.id === citation.documentId);
@@ -191,12 +241,15 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
           <p className="summary">从一份 PDF 开始，整理你的知识。</p></div>
         <div className="document-count"><strong>{count}</strong><span>已保存资料</span></div>
       </section>
-      <nav className="feature-steps" aria-label="开发进度">
-        <span className="current-step">01 上传与管理</span><span>02 解析与预览</span><span className="current-step">03 提问与引用</span>
+      <nav className="feature-steps" aria-label="功能流程">
+        <span className="step"><span className="step-index">01</span>上传与管理</span>
+        <span className="step"><span className="step-index">02</span>解析与预览</span>
+        <span className="step"><span className="step-index">03</span>提问与引用</span>
       </nav>
       {unavailable ? <aside className="setup-note"><strong>本地保存尚未配置</strong>
         <p>请检查专用数据库和文件加密密钥配置，配置有效后才能保存资料。</p>
         <a href="#configuration">查看配置说明</a></aside> : null}
+      <p className="parse-guide">先把 PDF 传上来，再在列表里手动触发解析，解析完成后即可在下方提问。</p>
       <section className={`upload-zone${dragging ? " dragging" : ""}`} aria-labelledby="upload-title"
         onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
         onDragLeave={() => setDragging(false)}
@@ -222,12 +275,15 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         <div className="list-heading"><h2 id="list-title">资料列表 <span>{loaded ? items.length : "--"}</span></h2>
           <div className="list-controls"><input type="search" aria-label="搜索文件名" placeholder="搜索文件名" value={search} onChange={(event) => setSearch(event.target.value)} />
             <button className="text-button" onClick={() => { setChecking(true); void load(); }} disabled={checking || Boolean(upload)}>{checking ? "检查中…" : "重新检查"}</button></div></div>
-        {loaded && shown.length ? <div className="table-wrap"><table><thead><tr><th>文件名</th><th>大小</th><th>上传时间</th><th>状态</th><th>操作</th></tr></thead>
+        {loaded && shown.length ? <div className="table-wrap"><table><thead><tr><th>文件名</th><th>大小</th><th>上传时间</th><th>资料状态</th><th>解析</th><th>操作</th></tr></thead>
           <tbody>{shown.map((item) => <tr key={item.id}><td><span className="pdf-label">PDF</span><span className="filename">{item.filename}</span></td>
             <td>{formatSize(item.sizeBytes)}</td><td>{new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })}</td>
             <td><span className={`status-badge status-${item.status}`}>{statusLabel(item.status, item.cleanupPending)}</span></td>
+            <td><span className={`status-badge ${parseTone(item.parseStatus)}`}>{parseLabel(item.parseStatus)}</span></td>
             <td className="row-actions">{item.status !== "deleted" ? <a href={`/api/documents/${item.id}/file`}>下载</a> : null}
               {item.status !== "deleted" ? <button className="preview-entry" onClick={() => setPreview({ document: item, page: 1 })}>解析与预览</button> : null}
+              {item.status !== "deleted" && canStartParse(item.parseStatus)
+                ? <button className="parse-start" disabled={parseBusyId !== null || Boolean(upload)} onClick={() => void startParse(item)}>{parseBusyId === item.id ? "提交中…" : "开始解析"}</button> : null}
               <button disabled={Boolean(upload) || busyDelete} onClick={() => setDeleting(item)}>{item.cleanupPending ? "重试清理" : "删除"}</button></td></tr>)}</tbody></table></div>
           : <div className="empty-state"><span className="empty-mark" aria-hidden="true">▤</span>
             <h3>{!loaded ? "资料尚未加载" : search ? "没有匹配的资料" : "还没有资料"}</h3>
