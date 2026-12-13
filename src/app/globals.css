@@ -158,6 +158,7 @@ td:first-child { min-width: 200px; max-width: 330px; }
 .status-badge.parse-active { background: #e6e2cf; color: #6b6236; }
 .status-badge.parse-warn { background: #eee1d5; color: #815534; }
 .status-badge.parse-failed { background: #eed9d2; color: #85513e; }
+.parse-hint { margin: 6px 0 0; font-size: 10px; line-height: 1.5; color: var(--muted); }
 .row-actions { white-space: nowrap; }
 .row-actions a, .row-actions button { background: none; border: 0; color: var(--muted); padding: 0; text-decoration: none; font-size: 11px; margin-right: 12px; }
 .row-actions button { color: #8d5441; }

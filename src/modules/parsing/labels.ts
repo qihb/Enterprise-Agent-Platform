@@ -1,4 +1,17 @@
-import type { ParseStatus } from "./types";
+import type { ParseErrorCode, ParseStatus } from "./types";
+
+// 失败原因：列表与预览共用的中文说明，一一对应 ParseErrorCode。
+export function parseErrorReason(code: ParseErrorCode | null) {
+  if (code === null) return null;
+  return {
+    invalid_pdf: "PDF 损坏或无法读取，请核对原文件。",
+    password_required: "PDF 需要密码，本轮不支持密码输入。",
+    limit_exceeded: "超过解析限额：最多 200 页、正文总量 5 MiB。",
+    timeout: "解析超过 60 秒，可核对文件后重试。",
+    worker_failed: "解析进程未完成，可重试。",
+    storage_failed: "原文件读取失败，请检查本地存储。",
+  }[code];
+}
 
 export function parseLabel(status: ParseStatus | null) {
   return status === null ? "尚未解析" : {

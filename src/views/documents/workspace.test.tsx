@@ -30,6 +30,15 @@ describe("资料页面状态", () => {
     expect(uploadNotice({ duplicate: true })).toContain("没有重复保存");
     expect(uploadNotice({ duplicate: false })).toContain("资料已保存");
   });
+  it("未提取到正文时给出扫描件提示，解析失败时透出具体原因", async () => {
+    const { parseHint } = await import(modulePath);
+    expect(parseHint("no_text")).toContain("扫描件");
+    expect(parseHint("failed", "limit_exceeded")).toContain("200 页");
+    expect(parseHint("failed", "invalid_pdf")).toContain("损坏");
+    expect(parseHint("failed", null)).toBeNull();
+    expect(parseHint("succeeded")).toBeNull();
+    expect(parseHint(null)).toBeNull();
+  });
   it("跨资料库提问入口可展示，未配置时仍提示配置", async () => {
     const { DocumentWorkspace } = await import(modulePath);
     const html = renderToStaticMarkup(createElement(DocumentWorkspace, { initialUnavailable: true }));

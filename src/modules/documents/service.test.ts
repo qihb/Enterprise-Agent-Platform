@@ -59,13 +59,16 @@ describe("资料功能（数据库替身，不算真实入库验证）", () => {
     const { service, records } = await setup();
     await service.upload("资料.pdf", new Response(pdf).body);
     const [listed] = await service.list();
-    expect(listed).toMatchObject({ filename: "资料.pdf", status: "stored", parseStatus: null, parseProgress: 0, parseTotal: 0 });
+    expect(listed).toMatchObject({ filename: "资料.pdf", status: "stored", parseStatus: null, parseProgress: 0, parseTotal: 0, parseError: null });
     expect(listed).not.toHaveProperty("storageKey");
     expect(listed).not.toHaveProperty("ownerId");
     records[0].parseStatus = "succeeded";
     records[0].parseProgress = 5;
     records[0].parseTotal = 5;
     expect((await service.list())[0]).toMatchObject({ parseStatus: "succeeded", parseProgress: 5, parseTotal: 5 });
+    records[0].parseStatus = "failed";
+    records[0].parseError = "limit_exceeded";
+    expect((await service.list())[0]).toMatchObject({ parseStatus: "failed", parseError: "limit_exceeded" });
   });
   it("重复上传返回同一资料，并清理多余文件", async () => {
     const { service, directory } = await setup();

@@ -86,8 +86,9 @@ export class PgDocuments implements DocumentRepository {
   async list() {
     return this.transaction(async (client) => {
       // 左连接解析任务：无任务时 parseStatus 为 NULL、进度为 0，映射为「尚未解析」。
-      const { rows } = await client.query<DocumentRecord & { parseStatus: string | null; parseProgress: number; parseTotal: number }>(`SELECT ${fields},
-        j.status AS "parseStatus", j.progress_pages AS "parseProgress", j.total_pages AS "parseTotal"
+      const { rows } = await client.query<DocumentRecord & { parseStatus: string | null; parseProgress: number; parseTotal: number; parseError: string | null }>(`SELECT ${fields},
+        j.status AS "parseStatus", j.progress_pages AS "parseProgress", j.total_pages AS "parseTotal",
+        j.error_code AS "parseError"
         FROM eap.documents d
         LEFT JOIN eap.document_parse_jobs j ON j.document_id = d.id
         WHERE ${visible} AND (d.status = 'stored' OR (d.status = 'deleted' AND d.cleanup_pending))

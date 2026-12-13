@@ -72,7 +72,8 @@ export async function worker(once = false) {
             const safe: ParseErrorCode = allowed.includes(code ?? "") ? code as ParseErrorCode
               : error instanceof DocumentError && ["storage_failed", "not_found"].includes(error.code) ? "storage_failed" : "worker_failed";
             await repository.fail(claim, safe);
-            console.error(`解析任务未完成：${safe}。`);
+            // 归类后的 code 供展示，同时保留真实错误，避免像「超页数」被误记为 storage_failed。
+            console.error(`解析任务未完成：${safe}。`, error);
           }
         }
       }

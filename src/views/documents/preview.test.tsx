@@ -13,6 +13,13 @@ describe("解析正文预览", () => {
     expect(parseLabel("no_text")).toBe("未提取到正文");
     expect(parseLabel("failed")).toBe("解析失败");
   });
+  it("失败原因按错误码给出中文说明", async () => {
+    const { parseErrorReason } = await import(labelPath);
+    expect(parseErrorReason(null)).toBeNull();
+    expect(parseErrorReason("limit_exceeded")).toContain("200 页");
+    expect(parseErrorReason("storage_failed")).toContain("存储");
+    expect(parseErrorReason("invalid_pdf")).toContain("损坏");
+  });
   it("纯文本显示不执行 HTML，保留换行和页码", async () => {
     const { PageText } = await import(modulePath);
     const html = renderToStaticMarkup(createElement(PageText, { page: {

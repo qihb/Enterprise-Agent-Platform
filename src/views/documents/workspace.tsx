@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import type { DocumentStatus, DocumentView } from "../../modules/documents/types";
-import type { ParseStatus } from "../../modules/parsing/types";
-import { parseLabel } from "../../modules/parsing/labels";
+import type { ParseErrorCode, ParseStatus } from "../../modules/parsing/types";
+import { parseLabel, parseErrorReason } from "../../modules/parsing/labels";
 import { MAX_PDF_BYTES } from "../../modules/documents/errors";
 import { QuestionPanel, type Citation } from "./qa-panel";
 
@@ -41,6 +41,12 @@ export function parseTone(status: ParseStatus | null) {
 // 未解析或上次失败的资料才需要列表内发起解析。
 export function canStartParse(status: ParseStatus | null) {
   return status === null || status === "failed";
+}
+
+// 无正文给出扫描件提示；解析失败则透出具体原因（按 errorCode 映射）。其余状态不提示。
+export function parseHint(status: ParseStatus | null, errorCode: ParseErrorCode | null = null) {
+  if (status === "no_text") return "可能是扫描件，暂不支持提取文字，无法用于提问。";
+  return status === "failed" ? parseErrorReason(errorCode) : null;
 }
 
 export function uploadNotice(result: { duplicate?: boolean; duplicateCleanupPending?: boolean }) {
@@ -284,7 +290,8 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
                   <span className={`status-badge ${parseTone(item.parseStatus)}`}>{item.parseTotal > 0 ? `${parseLabel(item.parseStatus)} · ${item.parseProgress}/${item.parseTotal} 页` : parseLabel(item.parseStatus)}</span>
                   {item.parseTotal > 0 ? <span className="parse-bar" aria-hidden="true"><span style={{ width: `${Math.round(item.parseProgress / item.parseTotal * 100)}%` }} /></span> : null}
                 </div>
-              : <span className={`status-badge ${parseTone(item.parseStatus)}`}>{parseLabel(item.parseStatus)}</span>}</td>
+              : <><span className={`status-badge ${parseTone(item.parseStatus)}`}>{parseLabel(item.parseStatus)}</span>
+                  {parseHint(item.parseStatus, item.parseError) ? <p className="parse-hint">{parseHint(item.parseStatus, item.parseError)}</p> : null}</>}</td>
             <td className="row-actions">{item.status !== "deleted" ? <a href={`/api/documents/${item.id}/file`}>下载</a> : null}
               {item.status !== "deleted" ? <button className="preview-entry" onClick={() => setPreview({ document: item, page: 1 })}>解析与预览</button> : null}
               {item.status !== "deleted" && canStartParse(item.parseStatus)

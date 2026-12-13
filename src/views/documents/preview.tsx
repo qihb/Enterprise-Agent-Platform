@@ -3,21 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { completed, type PageView, type ParseJob } from "../../modules/parsing/types";
-import { parseLabel } from "../../modules/parsing/labels";
+import { parseLabel, parseErrorReason } from "../../modules/parsing/labels";
 import type { DocumentView } from "../../modules/documents/types";
 import { QuestionPanel, type Citation } from "./qa-panel";
 
 const PdfCanvas = dynamic(() => import("./pdf-canvas").then((module) => module.PdfCanvas), {
   ssr: false, loading: () => <p>正在加载 PDF 阅读组件…</p>,
 });
-const errorMessages = {
-  invalid_pdf: "PDF 损坏或无法读取，请核对原文件。",
-  password_required: "PDF 需要密码，本轮不支持密码输入。",
-  limit_exceeded: "超过解析限额：最多 200 页、正文总量 5 MiB。",
-  timeout: "解析超过 60 秒，可核对文件后重试。",
-  worker_failed: "解析进程未完成，可重试。",
-  storage_failed: "原文件读取失败，请检查本地存储。",
-};
 export function PageText({ page, loading }: { page: PageView | null; loading: boolean }) {
   return <div className="page-text">
     {loading ? <p className="preview-placeholder">正在读取正文…</p>
@@ -123,6 +115,7 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
   const total = job?.pageCount || pageCount;
   const shownPage = canRead && page?.pageNumber === pageNumber && page.jobId === jobId ? page : null;
   const working = job?.status === "queued" || job?.status === "running";
+  const parseError = parseErrorReason(job?.errorCode ?? null);
   return <dialog className="preview-dialog" ref={dialog} onCancel={onClose} aria-labelledby="preview-title">
     <header className="preview-header"><div><p className="eyebrow">DOCUMENT / READ</p>
       <h2 id="preview-title">{document.filename}</h2></div>
@@ -143,8 +136,9 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
         <progress max={job.totalPages} value={job.progressPages} aria-label="解析进度" />
         <span>{job.progressPages}/{job.totalPages} 页</span></div> : null}
     </> : null}
-    {job?.errorCode ? <p className="preview-note warning">{errorMessages[job.errorCode]}</p> : null}
+    {parseError ? <p className="preview-note warning">{parseError}</p> : null}
     {job?.status === "partial" ? <p className="preview-note warning">部分页面没有可提取文字，请逐页核对；不代表其他页面的提取质量已验收。</p> : null}
+    {job?.status === "no_text" ? <p className="preview-note warning">整份资料未提取到文字，可能是扫描件（图片型 PDF）；本轮不含 OCR，暂无法用于提问。</p> : null}
     {message ? <p className="preview-note warning" role="alert">{message}</p> : null}
     <div className="preview-pagination"><span>PDF 页序号，不一定对应印刷页码</span><div>
       <button disabled={pageNumber <= 1} onClick={() => turn(pageNumber - 1)}>上一页</button>
