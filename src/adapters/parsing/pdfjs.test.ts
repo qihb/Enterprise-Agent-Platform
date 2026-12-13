@@ -23,4 +23,12 @@ describe("PDF.js 真实文字提取", () => {
     await expect(extractPdf(samplePdf(), { maxPages: 1 })).rejects.toMatchObject({ code: "limit_exceeded" });
     await expect(extractPdf(samplePdf(), { maxTextBytes: 2 })).rejects.toMatchObject({ code: "limit_exceeded" });
   });
+  it("按页回报进度，起点先给出总页数", async () => {
+    const { extractPdf } = await import(modulePath);
+    const seen: { pageNumber: number; totalPages: number }[] = [];
+    await extractPdf(samplePdf(["Hello EAP", ""]), { onProgress: (progress: { pageNumber: number; totalPages: number }) => seen.push(progress) });
+    expect(seen.map((progress) => progress.pageNumber)).toEqual([0, 1, 2]);
+    expect(seen[0]).toEqual({ pageNumber: 0, totalPages: 2 });
+    expect(seen.at(-1)).toEqual({ pageNumber: 2, totalPages: 2 });
+  });
 });

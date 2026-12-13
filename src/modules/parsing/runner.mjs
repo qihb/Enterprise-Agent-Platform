@@ -9,7 +9,12 @@ try {
     if (length > 10485760) throw Object.assign(new Error(), { code: "limit_exceeded" });
     chunks.push(chunk);
   }
-  const pages = await extractPdf(Buffer.concat(chunks));
+  const pages = await extractPdf(Buffer.concat(chunks), {
+    // 进度只走 stderr（NDJSON），stdout 保持单一结果 JSON 协议不变。
+    onProgress: ({ pageNumber, totalPages }) => {
+      process.stderr.write(JSON.stringify({ page: pageNumber, total: totalPages }) + "\n");
+    },
+  });
   process.stdout.write(JSON.stringify({ pages, parserVersion: PARSER_VERSION, rssBytes: process.resourceUsage().maxRSS * 1024 }));
 } catch (error) {
   const allowed = ["invalid_pdf", "password_required", "limit_exceeded"];

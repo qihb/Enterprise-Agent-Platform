@@ -128,14 +128,21 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
       <h2 id="preview-title">{document.filename}</h2></div>
       <button className="preview-close" onClick={onClose} aria-label="关闭预览">关闭 ×</button></header>
     <div className="preview-toolbar">
-      <span className={`parse-status${job?.status === "failed" ? " parse-error" : ""}`}>{known ? parseLabel(job?.status ?? null) : "检查解析状态…"}</span>
+      <span className={`parse-status${job?.status === "failed" ? " parse-error" : ""}`}>{known
+        ? working && job && job.totalPages > 0 ? `${parseLabel(job.status)} · ${job.progressPages}/${job.totalPages} 页` : parseLabel(job?.status ?? null)
+        : "检查解析状态…"}</span>
       <div className="preview-actions">
         {known && !job || job?.status === "failed" ? <button className="primary-button" disabled={busy || unavailable} onClick={() => void start()}>{busy ? "提交中…" : job ? "重试解析" : "开始解析"}</button> : null}
         <button className="text-button" onClick={() => { setPage(null); setLoading(canRead); setRevision((r) => r + 1); }}>重新检查</button>
         <a href={`/api/documents/${document.id}/file`}>下载原 PDF</a>
       </div>
     </div>
-    {working ? <p className="preview-note" role="status">后台处理中，可关闭预览稍后查看。若一直等待，请运行 <code>corepack pnpm parse:worker</code>。</p> : null}
+    {working ? <>
+      <p className="preview-note" role="status">后台处理中，可关闭预览稍后查看。若一直等待，请运行 <code>corepack pnpm parse:worker</code>。</p>
+      {job && job.totalPages > 0 ? <div className="preview-progress">
+        <progress max={job.totalPages} value={job.progressPages} aria-label="解析进度" />
+        <span>{job.progressPages}/{job.totalPages} 页</span></div> : null}
+    </> : null}
     {job?.errorCode ? <p className="preview-note warning">{errorMessages[job.errorCode]}</p> : null}
     {job?.status === "partial" ? <p className="preview-note warning">部分页面没有可提取文字，请逐页核对；不代表其他页面的提取质量已验收。</p> : null}
     {message ? <p className="preview-note warning" role="alert">{message}</p> : null}

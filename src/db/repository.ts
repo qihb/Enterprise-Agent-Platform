@@ -85,9 +85,10 @@ export class PgDocuments implements DocumentRepository {
 
   async list() {
     return this.transaction(async (client) => {
-      // 左连接解析任务：无任务时 parseStatus 为 NULL，映射为「尚未解析」。
-      const { rows } = await client.query<DocumentRecord & { parseStatus: string | null }>(`SELECT ${fields},
-        j.status AS "parseStatus" FROM eap.documents d
+      // 左连接解析任务：无任务时 parseStatus 为 NULL、进度为 0，映射为「尚未解析」。
+      const { rows } = await client.query<DocumentRecord & { parseStatus: string | null; parseProgress: number; parseTotal: number }>(`SELECT ${fields},
+        j.status AS "parseStatus", j.progress_pages AS "parseProgress", j.total_pages AS "parseTotal"
+        FROM eap.documents d
         LEFT JOIN eap.document_parse_jobs j ON j.document_id = d.id
         WHERE ${visible} AND (d.status = 'stored' OR (d.status = 'deleted' AND d.cleanup_pending))
         ORDER BY d.created_at DESC, d.id DESC LIMIT 200`, [LOCAL_OWNER]);
@@ -109,7 +110,7 @@ export class PgDocuments implements DocumentRepository {
         WHERE ${visible} AND d.id = $2 FOR UPDATE OF d`, [LOCAL_OWNER, id]);
       if (!current.rows[0]) return null;
       await client.query(`UPDATE eap.document_parse_jobs SET status='cancelled',
-        execution_token=NULL,lease_until=NULL,page_count=0,error_code=NULL,
+        execution_token=NULL,lease_until=NULL,page_count=0,progress_pages=0,total_pages=0,error_code=NULL,
         completed_at=now(),updated_at=now() WHERE document_id=$1 AND status<>'cancelled'`, [id]);
       await client.query("DELETE FROM eap.document_pages WHERE document_id=$1", [id]);
       await client.query("DELETE FROM eap.document_chunks WHERE document_id=$1", [id]);

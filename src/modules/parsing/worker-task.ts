@@ -43,7 +43,14 @@ export async function worker(once = false) {
           if (!await documents.find(claim.documentId)) continue;
           const bytes = await storage.read(claim.storageKey);
           if (!await documents.find(claim.documentId)) continue;
-          const result = await runParser(bytes, { signal: controller.signal });
+          let lastProgress = 0;
+          const result = await runParser(bytes, { signal: controller.signal, onProgress: ({ page, total }) => {
+            const now = Date.now();
+            // 起点（0）与终点（满页）必写，中途最多每秒一次，避免刷库。
+            if (page !== 0 && page !== total && now - lastProgress < 1000) return;
+            lastProgress = now;
+            void repository.progress(claim, page, total).catch(() => {});
+          } });
           const published = await repository.publish(claim, result.pages, crypto);
           // 索引与解析解耦：正文已落库即算成功，索引失败仅降级，不把已完成的任务改写为失败。
           if (published) {

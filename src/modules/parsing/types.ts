@@ -3,7 +3,7 @@ export type ParseErrorCode = "invalid_pdf" | "password_required" | "limit_exceed
 export type ExtractedPage = { pageNumber: number; text: string; extractionStatus: "text" | "no_text" };
 export type ParseJob = {
   id: string; documentId: string; status: ParseStatus; parserVersion: string;
-  pageCount: number; attempts: number; errorCode: ParseErrorCode | null;
+  pageCount: number; progressPages: number; totalPages: number; attempts: number; errorCode: ParseErrorCode | null;
   updatedAt: string; completedAt: string | null;
 };
 export type Claim = ParseJob & { token: string; storageKey: string };

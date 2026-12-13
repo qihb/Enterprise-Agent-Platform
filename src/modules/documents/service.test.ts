@@ -55,15 +55,17 @@ describe("资料功能（数据库替身，不算真实入库验证）", () => {
     expect(result.document).not.toHaveProperty("ownerId");
     expect(result.duplicate).toBe(false);
   });
-  it("列表带上解析状态：无任务为尚未解析，有任务时透传且不泄漏存储字段", async () => {
+  it("列表带上解析状态与进度：无任务为尚未解析，有任务时透传且不泄漏存储字段", async () => {
     const { service, records } = await setup();
     await service.upload("资料.pdf", new Response(pdf).body);
     const [listed] = await service.list();
-    expect(listed).toMatchObject({ filename: "资料.pdf", status: "stored", parseStatus: null });
+    expect(listed).toMatchObject({ filename: "资料.pdf", status: "stored", parseStatus: null, parseProgress: 0, parseTotal: 0 });
     expect(listed).not.toHaveProperty("storageKey");
     expect(listed).not.toHaveProperty("ownerId");
     records[0].parseStatus = "succeeded";
-    expect((await service.list())[0]).toMatchObject({ parseStatus: "succeeded" });
+    records[0].parseProgress = 5;
+    records[0].parseTotal = 5;
+    expect((await service.list())[0]).toMatchObject({ parseStatus: "succeeded", parseProgress: 5, parseTotal: 5 });
   });
   it("重复上传返回同一资料，并清理多余文件", async () => {
     const { service, directory } = await setup();

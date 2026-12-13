@@ -279,7 +279,12 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
           <tbody>{shown.map((item) => <tr key={item.id}><td><span className="pdf-label">PDF</span><span className="filename">{item.filename}</span></td>
             <td>{formatSize(item.sizeBytes)}</td><td>{new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })}</td>
             <td><span className={`status-badge status-${item.status}`}>{statusLabel(item.status, item.cleanupPending)}</span></td>
-            <td><span className={`status-badge ${parseTone(item.parseStatus)}`}>{parseLabel(item.parseStatus)}</span></td>
+            <td>{item.parseStatus === "running" || item.parseStatus === "queued"
+              ? <div className="parse-progress-cell">
+                  <span className={`status-badge ${parseTone(item.parseStatus)}`}>{item.parseTotal > 0 ? `${parseLabel(item.parseStatus)} · ${item.parseProgress}/${item.parseTotal} 页` : parseLabel(item.parseStatus)}</span>
+                  {item.parseTotal > 0 ? <span className="parse-bar" aria-hidden="true"><span style={{ width: `${Math.round(item.parseProgress / item.parseTotal * 100)}%` }} /></span> : null}
+                </div>
+              : <span className={`status-badge ${parseTone(item.parseStatus)}`}>{parseLabel(item.parseStatus)}</span>}</td>
             <td className="row-actions">{item.status !== "deleted" ? <a href={`/api/documents/${item.id}/file`}>下载</a> : null}
               {item.status !== "deleted" ? <button className="preview-entry" onClick={() => setPreview({ document: item, page: 1 })}>解析与预览</button> : null}
               {item.status !== "deleted" && canStartParse(item.parseStatus)

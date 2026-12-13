@@ -7,7 +7,8 @@ import type { SqlConnection, SqlPool } from "./repository";
 // Kept independent from the parser import so HTTP requests never load the PDF engine.
 export const PARSER_VERSION = "pdfjs-6.5.438/lines-v1";
 const fields = `j.id, j.document_id AS "documentId", j.status, j.parser_version AS "parserVersion",
-  j.page_count AS "pageCount", j.attempts, j.error_code AS "errorCode",
+  j.page_count AS "pageCount", j.progress_pages AS "progressPages", j.total_pages AS "totalPages",
+  j.attempts, j.error_code AS "errorCode",
   j.updated_at::text AS "updatedAt", j.completed_at::text AS "completedAt"`;
 
 export class PgParsing {
@@ -46,7 +47,7 @@ export class PgParsing {
         if (job.status !== "failed") return job;
         if (job.attempts >= 1000) throw new DocumentError("database_failed");
         const result = await client.query<ParseJob>(`UPDATE eap.document_parse_jobs j
-          SET status='queued', error_code=NULL, completed_at=NULL, updated_at=now()
+          SET status='queued', error_code=NULL, completed_at=NULL, progress_pages=0, total_pages=0, updated_at=now()
           WHERE id=$1 RETURNING ${fields}`, [job.id]);
         return result.rows[0];
       }
@@ -73,7 +74,8 @@ export class PgParsing {
         const token = randomUUID();
         const { rows } = await client.query<Claim>(`UPDATE eap.document_parse_jobs j
           SET status='running', attempts=attempts+1, execution_token=$2,
-            lease_until=now()+interval '90 seconds', updated_at=now(), completed_at=NULL, error_code=NULL
+            lease_until=now()+interval '90 seconds', updated_at=now(), completed_at=NULL, error_code=NULL,
+            progress_pages=0, total_pages=0
           WHERE id=$1 AND attempts < 1000
             AND (status='queued' OR (status='running' AND lease_until < now()))
           RETURNING ${fields}, execution_token AS token`, [candidate.id, token]);
@@ -107,16 +109,30 @@ export class PgParsing {
         || pages.some((p, i) => p.pageNumber !== i + 1)) throw new DocumentError("database_failed");
       const empty = pages.filter((p) => p.extractionStatus === "no_text").length;
       await client.query(`UPDATE eap.document_parse_jobs SET status=$3,page_count=$4,
+        progress_pages=$4,total_pages=$4,
         execution_token=NULL,lease_until=NULL,completed_at=now(),updated_at=now()
         WHERE id=$1 AND execution_token=$2`, [claim.id, claim.token,
         empty === pages.length ? "no_text" : empty ? "partial" : "succeeded", pages.length]);
       return true;
     });
   }
+  async progress(claim: Claim, page: number, total: number) {
+    const safeTotal = Math.max(0, Math.min(200, Math.floor(total)));
+    const safePage = Math.max(0, Math.min(safeTotal, Math.floor(page)));
+    return this.tx(async (client) => {
+      // 仅当仍是本次领取的运行中任务时才写入，避免竞态覆盖已完成状态。
+      const { rows } = await client.query<{ id: string }>(`UPDATE eap.document_parse_jobs
+        SET progress_pages=$3,total_pages=$4,updated_at=now()
+        WHERE id=$1 AND execution_token=$2 AND status='running' AND lease_until>now() RETURNING id`,
+        [claim.id, claim.token, safePage, safeTotal]);
+      return Boolean(rows[0]);
+    });
+  }
   async fail(claim: Claim, code: ParseErrorCode) {
     return this.tx(async (client) => {
       if (!await this.accessible(client, claim.documentId)) return false;
       const { rows } = await client.query(`UPDATE eap.document_parse_jobs SET status='failed',error_code=$3,
+        progress_pages=0,total_pages=0,
         execution_token=NULL,lease_until=NULL,completed_at=now(),updated_at=now()
         WHERE id=$1 AND execution_token=$2 AND status='running' AND lease_until>now() RETURNING id`, [claim.id, claim.token, code]);
       return Boolean(rows[0]);

@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 export const PARSER_VERSION = `pdfjs-${version}/lines-v1`;
 const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
 
-export async function extractPdf(bytes, { maxPages = 200, maxTextBytes = 5 * 1024 * 1024 } = {}) {
+export async function extractPdf(bytes, { maxPages = 200, maxTextBytes = 5 * 1024 * 1024, onProgress } = {}) {
   const loading = getDocument({
     data: new Uint8Array(bytes), useSystemFonts: false,
     standardFontDataUrl: `${pathToFileURL(join(root, "standard_fonts")).href}/`,
@@ -16,6 +16,8 @@ export async function extractPdf(bytes, { maxPages = 200, maxTextBytes = 5 * 102
   try {
     const pdf = await loading.promise;
     if (pdf.numPages > maxPages) throw Object.assign(new Error("limit_exceeded"), { code: "limit_exceeded" });
+    // 总页数在加载后即知，先报一次 0/总页数让进度立即可见。
+    onProgress?.({ pageNumber: 0, totalPages: pdf.numPages });
     const pages = [];
     let total = 0;
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
@@ -40,6 +42,7 @@ export async function extractPdf(bytes, { maxPages = 200, maxTextBytes = 5 * 102
       if (total > maxTextBytes) throw Object.assign(new Error("limit_exceeded"), { code: "limit_exceeded" });
       pages.push({ pageNumber, text, extractionStatus: text ? "text" : "no_text" });
       page.cleanup();
+      onProgress?.({ pageNumber, totalPages: pdf.numPages });
     }
     return pages;
   } catch (error) {

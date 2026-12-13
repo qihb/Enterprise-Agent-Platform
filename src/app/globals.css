@@ -162,6 +162,9 @@ td:first-child { min-width: 200px; max-width: 330px; }
 .row-actions a, .row-actions button { background: none; border: 0; color: var(--muted); padding: 0; text-decoration: none; font-size: 11px; margin-right: 12px; }
 .row-actions button { color: #8d5441; }
 .row-actions .parse-start { color: var(--accent); font-weight: 600; }
+.parse-progress-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.parse-bar { display: block; width: 96px; height: 4px; background: #dcdcd2; overflow: hidden; }
+.parse-bar > span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
 .configuration { scroll-margin-top: 20px; border-top: 1px solid var(--line); padding: 16px 0; font-size: 12px; color: var(--muted); }
 .configuration summary { cursor: pointer; color: var(--ink); }
 .configuration p { max-width: 760px; }
@@ -208,6 +211,8 @@ td:first-child { min-width: 200px; max-width: 330px; }
 .preview-actions .primary-button { padding: 7px 14px; font-size: 12px; }
 .preview-note { margin: 0 30px 12px; padding: 10px 14px; font-size: 12px; background: #e5ebdf; color: var(--accent); }
 .preview-note.warning { background: #eee1d5; color: #815534; }
+.preview-progress { display: flex; align-items: center; gap: 12px; margin: 0 30px 12px; font-size: 11px; color: var(--muted); }
+.preview-progress progress { flex: 1; max-width: 320px; accent-color: var(--accent); }
 .preview-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 30px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
 .preview-pagination > div { display: flex; align-items: center; gap: 18px; }
 .preview-pagination strong { font: 12px Menlo, monospace; color: var(--ink); }

@@ -37,6 +37,12 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!audit.rows[0].present) {
       await client.query(await readFile(new URL("./migrations/004_document_qa_audit.sql", import.meta.url), "utf8"));
     }
+    const progress = await client.query<{ present: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'eap' AND table_name = 'document_parse_jobs' AND column_name = 'progress_pages') AS present`);
+    if (!progress.rows[0].present) {
+      await client.query(await readFile(new URL("./migrations/005_parse_progress.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
