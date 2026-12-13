@@ -36,6 +36,6 @@ describe("资料首页", () => {
   it("提供资料列表与使用范围说明", async () => {
     const html = await renderHome();
     expect(html).toContain("资料列表");
-    expect(html).toContain("单个文件不超过 10 MB");
+    expect(html).toContain("单个文件不超过 100 MB");
   });
 });

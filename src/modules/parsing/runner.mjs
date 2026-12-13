@@ -6,7 +6,7 @@ try {
   let length = 0;
   for await (const chunk of process.stdin) {
     length += chunk.length;
-    if (length > 10485760) throw Object.assign(new Error(), { code: "limit_exceeded" });
+    if (length > 104857600) throw Object.assign(new Error(), { code: "limit_exceeded" });
     chunks.push(chunk);
   }
   const pages = await extractPdf(Buffer.concat(chunks), {

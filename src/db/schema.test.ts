@@ -43,6 +43,13 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!progress.rows[0].present) {
       await client.query(await readFile(new URL("./migrations/005_parse_progress.sql", import.meta.url), "utf8"));
     }
+    const sizeLimit = await client.query<{ present: boolean }>(
+      `SELECT (pg_get_constraintdef(oid) LIKE '%104857600%') AS present
+        FROM pg_constraint WHERE conname = 'documents_size_bytes_check'
+          AND conrelid = 'eap.documents'::regclass`);
+    if (sizeLimit.rows[0] && !sizeLimit.rows[0].present) {
+      await client.query(await readFile(new URL("./migrations/006_document_size_limit.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -70,7 +77,7 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
   it.each([
     ["owner_id", " "], ["owner_id", " local-demo"], ["filename", "../bad.pdf"],
     ["filename", "bad.txt"], ["filename", "bad\n.pdf"], ["filename", ""],
-    ["size_bytes", 4], ["size_bytes", 10485761], ["content_hash", "bad"],
+    ["size_bytes", 4], ["size_bytes", 104857601], ["content_hash", "bad"],
     ["storage_key", `${randomUUID()}.pdf.enc`], ["classification", "public"],
     ["external_allowed", true], ["status", "queued"], ["cleanup_pending", true],
   ])("拒绝非法 %s 字段：%s", async (field, value) => {

@@ -7,7 +7,7 @@ flowchart TD
     Page["Next.js 首页"] --> View["React 资料库组件"]
     CSS["原生 CSS：桌面 / 手机布局"] --> View
     View --> Input["选择文件 / 拖拽 PDF"]
-    Input --> Check["文件类型 / 10 MB 大小校验"]
+    Input --> Check["文件类型 / 100 MB 大小校验"]
     Check --> Feedback["未配置或非法文件提示"]
     Check --> Upload["XMLHttpRequest 上传交互代码"]
     Upload --> State["进度 / 取消 / 超时 / 失败提示"]

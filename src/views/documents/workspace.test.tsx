@@ -14,7 +14,7 @@ describe("资料页面状态", () => {
   it("拒绝非 PDF、超限和路径文件名", async () => {
     const { validateFile } = await import(modulePath);
     expect(validateFile({ name: "notes.txt", size: 100, type: "text/plain" })).toBeTruthy();
-    expect(validateFile({ name: "large.pdf", size: 11 * 1024 * 1024, type: "application/pdf" })).toBeTruthy();
+    expect(validateFile({ name: "large.pdf", size: 101 * 1024 * 1024, type: "application/pdf" })).toBeTruthy();
     expect(validateFile({ name: "../bad.pdf", size: 100, type: "application/pdf" })).toBeTruthy();
     expect(validateFile({ name: "合法.pdf", size: 100, type: "" })).toBeNull();
   });

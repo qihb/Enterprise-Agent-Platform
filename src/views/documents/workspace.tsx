@@ -16,7 +16,7 @@ export function validateFile(file: Pick<File, "name" | "size" | "type">): string
     || file.name.length > 200 || (file.type && file.type !== "application/pdf") || file.size < 5) {
     return "请选择有效的 PDF 文件。";
   }
-  return file.size > MAX_PDF_BYTES ? "单个 PDF 不能超过 10 MB。" : null;
+  return file.size > MAX_PDF_BYTES ? "单个 PDF 不能超过 100 MB。" : null;
 }
 
 export function formatSize(bytes: number) {
@@ -260,7 +260,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         }}>
         <div className="upload-symbol" aria-hidden="true">↑</div>
         <div className="upload-copy"><h2 id="upload-title">上传 PDF</h2><p>拖拽文件到这里，或从电脑中选择</p>
-          <span>仅支持 PDF · 单个文件不超过 10 MB · 仅使用无敏感演示资料</span></div>
+          <span>仅支持 PDF · 单个文件不超过 100 MB · 仅使用无敏感演示资料</span></div>
         <input ref={input} id="pdf-input" className="file-input" type="file" accept=".pdf,application/pdf"
           aria-label="选择 PDF 文件" disabled={Boolean(upload)}
           onChange={(event) => { select(event.target.files?.[0]); event.target.value = ""; }} />

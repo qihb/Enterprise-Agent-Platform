@@ -59,7 +59,7 @@ describe("上传接口输入与安全边界", () => {
     req.headers.set("content-type", "text/html");
     expect(() => uploadName(req)).toThrow();
     const large = request();
-    large.headers.set("content-length", String(11 * 1024 * 1024));
+    large.headers.set("content-length", String(101 * 1024 * 1024));
     expect(() => uploadName(large)).toThrow();
   });
 
