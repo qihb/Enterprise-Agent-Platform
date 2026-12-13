@@ -32,3 +32,58 @@ describe("解析正文预览", () => {
     expect(empty).not.toContain("本页是扫描件");
   });
 });
+
+describe("问答入口与引用", () => {
+  const qaPath = "./qa-panel";
+  const citation = { documentId: "doc-a", filename: "员工手册.pdf", pageNumber: 4, chunkIndex: 0, snippet: "片段" };
+  it("只接受 1–200 字的非空问题", async () => {
+    const { canAsk } = await import(qaPath);
+    expect(canAsk("")).toBe(false);
+    expect(canAsk("   ")).toBe(false);
+    expect(canAsk("a".repeat(200))).toBe(true);
+    expect(canAsk("a".repeat(201))).toBe(false);
+  });
+  it("高置信命中直接展示原文片段，单份资料不重复罗列出处", async () => {
+    const { AnswerView } = await import(qaPath);
+    const html = renderToStaticMarkup(createElement(AnswerView, {
+      onJump: () => {}, answer: { level: "l0", found: true, answer: "[1] 员工手册.pdf 第4页：请于每年 12 月完成体检", citations: [citation] },
+    }));
+    expect(html).toContain("员工手册.pdf 第4页");
+    expect(html).not.toContain("qa-citation");
+  });
+  it("跨资料命中时列出可点出处，标注文件名与页码", async () => {
+    const { AnswerView } = await import(qaPath);
+    const html = renderToStaticMarkup(createElement(AnswerView, {
+      onJump: () => {}, answer: { level: "l1", found: true, answer: "请见 [1] 与 [2]",
+        citations: [citation, { ...citation, documentId: "doc-b", filename: "报销制度.pdf", pageNumber: 7 }] },
+    }));
+    expect(html).toContain("打开 员工手册.pdf 第 4 页");
+    expect(html).toContain("打开 报销制度.pdf 第 7 页");
+  });
+  it("未命中时明确显示「未找到」，不展示引用", async () => {
+    const { AnswerView } = await import(qaPath);
+    const html = renderToStaticMarkup(createElement(AnswerView, {
+      onJump: () => {}, answer: { level: "l1", found: false, answer: null, citations: [] },
+    }));
+    expect(html).toContain("未找到");
+    expect(html).not.toContain("qa-citation");
+  });
+  it("单份资料内提问复用同一交互并标注范围", async () => {
+    const { QuestionPanel } = await import(qaPath);
+    const html = renderToStaticMarkup(createElement(QuestionPanel, { documentId: "doc-1", documentName: "员工手册.pdf", onJump: () => {} }));
+    expect(html).toContain("针对「员工手册.pdf」提问");
+    expect(html).toContain("qa-question-doc-1");
+  });
+  it("跨资料库提问不带文档范围，使用独立输入", async () => {
+    const { QuestionPanel } = await import(qaPath);
+    const html = renderToStaticMarkup(createElement(QuestionPanel, { onJump: () => {} }));
+    expect(html).toContain("跨资料库提问");
+    expect(html).toContain("qa-question-all");
+  });
+  it("单一来源时不重复罗列出处", async () => {
+    const { showsReferencedFiles } = await import(qaPath);
+    expect(showsReferencedFiles([citation])).toBe(false);
+    expect(showsReferencedFiles([citation, { ...citation, pageNumber: 5 }])).toBe(false);
+    expect(showsReferencedFiles([citation, { ...citation, documentId: "doc-b" }])).toBe(true);
+  });
+});

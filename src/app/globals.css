@@ -220,6 +220,24 @@ td:first-child { min-width: 200px; max-width: 330px; }
 .page-text pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 20px 0 0; font: 14px/1.95 "PingFang SC", sans-serif; }
 .preview-placeholder { color: var(--muted); font-size: 13px; padding: 32px 0; }
 .preview-footer { padding: 14px 30px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.qa-panel { padding: 20px 30px; border-top: 1px solid var(--line); background: #eef0e8; }
+.qa-form label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 600; }
+.qa-input { display: flex; gap: 12px; }
+.qa-input input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font-size: 14px; }
+.qa-input button { white-space: nowrap; }
+.qa-hint { margin: 10px 0 0; font-size: 11px; color: var(--muted); }
+.qa-answer { margin-top: 16px; padding: 16px 18px; background: var(--paper); border-left: 3px solid var(--accent); }
+.qa-answer-scope { margin: 0 0 10px; font-size: 11px; color: var(--accent); }
+.qa-answer pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.9 "PingFang SC", sans-serif; }
+.qa-not-found { margin: 0; color: var(--muted); font-size: 14px; }
+.qa-citations { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.qa-citation { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); background: #eef0e8; color: var(--accent); font-size: 12px; }
+.qa-citation:hover { border-color: var(--accent); }
+.qa-citation-file { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.cross-qa { padding: 24px 0 0; border-top: 2px solid var(--accent); }
+.cross-qa > h2 { display: flex; align-items: baseline; gap: 12px; margin: 0 0 16px; font-size: 20px; }
+.cross-qa > h2 span { font-size: 12px; font-weight: 400; color: var(--muted); }
+.cross-qa .qa-panel { padding: 0; border-top: 0; background: transparent; }
 @media (max-width: 700px) {
   .preview-dialog { width: calc(100% - 16px); max-height: calc(100dvh - 16px); }
   .preview-header { padding: 18px 16px; gap: 12px; }
@@ -238,4 +256,8 @@ td:first-child { min-width: 200px; max-width: 330px; }
   .preview-extracted { border-left: 0; }
   .show-pdf .preview-extracted, .show-text .preview-original { display: none; }
   .preview-footer { padding: 14px 16px; }
+  .qa-panel { padding: 16px; }
+  .qa-input { flex-direction: column; }
+  .qa-citation-file { max-width: 160px; }
+  .cross-qa { padding-top: 18px; }
 }

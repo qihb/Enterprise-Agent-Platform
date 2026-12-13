@@ -87,12 +87,12 @@
   - 结果：审计事件已落库，两个库都已应用，相关测试通过。
 
 ### 阶段 3 · 前端与验证
-- [ ] 3.1 问答入口与页码跳转
+- [x] 3.1 问答入口与页码跳转
   - 做了什么：预览页加提问框，回答带「文件名 + 第几页」、点页码跳原页；另加跨资料库提问入口。
-  - 结果：待办。
+  - 结果：新增 `src/views/documents/qa-panel.tsx`（提问、分级回答展示、可点出处），接入 `preview.tsx`（单份资料提问、点出处跳页）与 `workspace.tsx`（跨库提问、点出处打开对应资料并定位页）；配套样式落在 `globals.css`。相关单测通过。
 - [ ] 3.2 端到端验证
   - 做了什么：合成 PDF → 解析 → 提问 → 看带引用的答案；无命中回「未找到」；桌面与手机布局各过一遍。
-  - 结果：待办。
+  - 结果：前端单测合并、可点击出处的渲染与跨库 URL 已被覆盖；仍需在本机起真实服务 + 数据库 + 语义指纹，用浏览器跑通一次并核对桌面/手机布局。
 - [ ] 3.3 回归旧功能与更新文档
   - 做了什么：回归上传 / 解析 / 预览 / 删除；更新 README、架构总览、路线图。
   - 结果：待办。
@@ -107,7 +107,7 @@
 - 适配器：`src/adapters/embedding/`（语义指纹）、`src/adapters/llm/`（大模型）
 - 后台：`src/modules/parsing/worker-task.ts`（解析成功后追加建索引）
 - 接口：`src/app/api/documents/[id]/query/route.ts`、`src/app/api/query/route.ts`
-- 前端：`src/views/documents/preview.tsx`、`workspace.tsx`、`src/app/globals.css`
+- 前端：`src/views/documents/qa-panel.tsx`、`preview.tsx`、`workspace.tsx`、`src/app/globals.css`
 - 配置与文档：`.env.local`、`README.md`、`docs/architecture/overview.md`、`docs/plans/iteration-roadmap.md`
 
 ## 关键待授权点
@@ -133,7 +133,8 @@
 - 阶段 0 已完成：建表脚本写好并应用到两个库；表结构测试从失败转通过。
 - 阶段 1 已完成：语义指纹服务（本地 + 外部 API）、正文切分加密入库、解析后自动建索引（失败降级、删除联动清理）。因 `huggingface.co` 被墙，`.env.local` 改用镜像 `hf-mirror.com`。
 - 阶段 2 已完成：检索融合、分级回答、两个问答接口、脱敏审计（迁移 `004` 已应用到两个库）。
-- 测试与检查：全量 231 项测试、类型检查、零警告 lint 通过（数据库用例需显式设置 `EAP_TEST_MIGRATION_URL` / `EAP_TEST_APP_URL`）。
+- 阶段 3.1 已完成：预览页单份资料提问、跨资料库提问入口、答案带「文件名 + 页码」且可点击跳页；新增 `src/views/documents/qa-panel.tsx`，预览与资料库视图共用同一交互。
+- 测试与检查：全量 171 项测试（含新增前端用例）、类型检查、零警告 lint、生产构建通过（数据库用例需显式设置 `EAP_TEST_MIGRATION_URL` / `EAP_TEST_APP_URL`）。
 - 待启用：分级回答的 L1（调大模型）需在 `.env.local` 补 `DEEPSEEK_API_KEY`；密钥留空时自动只返回检索片段。
-- 下一步：等你指定执行阶段 3（前端问答入口 + 端到端验证 + 文档更新）。
+- 下一步：阶段 3.2 端到端验证需在本机起真实服务（数据库 + 语义指纹 + 浏览器）跑通；3.3 回归与文档更新待办。
 - 未提交 Git、未改动全局数据库认证。

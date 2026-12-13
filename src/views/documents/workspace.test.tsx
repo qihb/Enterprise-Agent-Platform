@@ -30,4 +30,26 @@ describe("资料页面状态", () => {
     expect(uploadNotice({ duplicate: true })).toContain("没有重复保存");
     expect(uploadNotice({ duplicate: false })).toContain("资料已保存");
   });
+  it("跨资料库提问入口可展示，未配置时仍提示配置", async () => {
+    const { DocumentWorkspace } = await import(modulePath);
+    const html = renderToStaticMarkup(createElement(DocumentWorkspace, { initialUnavailable: true }));
+    expect(html).toContain("跨资料库提问");
+    expect(html).toContain("本地保存尚未配置");
+  });
+});
+describe("跨库问答请求", () => {
+  it("按范围组装 URL：单份资料带 id，跨资料库走总入口", async () => {
+    const { askQuestion } = await import("./qa-panel");
+    const calls: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      calls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      return Promise.resolve(Response.json({ level: "l0", found: false, answer: null, citations: [] }));
+    }) as typeof fetch;
+    try {
+      await askQuestion({ question: "体检" });
+      await askQuestion({ question: "体检", documentId: "doc-1" });
+    } finally { globalThis.fetch = original; }
+    expect(calls).toEqual(["/api/query", "/api/documents/doc-1/query"]);
+  });
 });

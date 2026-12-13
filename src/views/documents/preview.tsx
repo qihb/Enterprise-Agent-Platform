@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { completed, type PageView, type ParseJob, type ParseStatus } from "../../modules/parsing/types";
 import type { DocumentView } from "../../modules/documents/types";
+import { QuestionPanel, type Citation } from "./qa-panel";
 
 const PdfCanvas = dynamic(() => import("./pdf-canvas").then((module) => module.PdfCanvas), {
   ssr: false, loading: () => <p>正在加载 PDF 阅读组件…</p>,
@@ -33,7 +34,7 @@ export function PageText({ page, loading }: { page: PageView | null; loading: bo
   </div>;
 }
 
-export function DocumentPreview({ document, onClose }: { document: DocumentView; onClose: () => void }) {
+export function DocumentPreview({ document, onClose, initialPage = 1 }: { document: DocumentView; onClose: () => void; initialPage?: number }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const action = useRef<AbortController | null>(null);
   const [job, setJob] = useState<ParseJob | null>(null);
@@ -41,7 +42,7 @@ export function DocumentPreview({ document, onClose }: { document: DocumentView;
   const [unavailable, setUnavailable] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pageNumber, setPageNumber] = useState(1);
+  const [pageNumber, setPageNumber] = useState(initialPage);
   const [pageCount, setPageCount] = useState(0);
   const [page, setPage] = useState<PageView | null>(null);
   const [loading, setLoading] = useState(false);
@@ -119,6 +120,11 @@ export function DocumentPreview({ document, onClose }: { document: DocumentView;
   function turn(next: number) {
     setPage(null); setLoading(canRead); setMessage(""); setPageNumber(next);
   }
+  // 点问答出处跳页：限当前这份资料的引用；有权读取时同步加载目标页正文。
+  function goto(citation: Citation) {
+    if (citation.documentId !== document.id) return;
+    setPage(null); setLoading(canRead); setMessage(""); setPageNumber(citation.pageNumber);
+  }
   const total = job?.pageCount || pageCount;
   const shownPage = canRead && page?.pageNumber === pageNumber && page.jobId === jobId ? page : null;
   const working = job?.status === "queued" || job?.status === "running";
@@ -154,6 +160,7 @@ export function DocumentPreview({ document, onClose }: { document: DocumentView;
       <section className="preview-extracted"><h3>解析正文 <span>数据库读取 · 纯文本</span></h3>
         <PageText page={shownPage} loading={canRead && (loading || !shownPage) && !message} /></section>
     </div>
+    {unavailable ? null : <QuestionPanel documentId={document.id} documentName={document.filename} onJump={goto} />}
     <footer className="preview-footer">本地解析，不外发文件。正文保留基础换行，不保证复杂表格与阅读顺序还原；扫描件需另行 OCR。</footer>
   </dialog>;
 }
