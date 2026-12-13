@@ -1,8 +1,10 @@
 import type { ParseErrorCode, ParseStatus } from "./types";
 
 // 失败原因：列表与预览共用的中文说明，一一对应 ParseErrorCode。
-export function parseErrorReason(code: ParseErrorCode | null) {
+// pages 为解析时探测到的实际页数（仅超页数失败会带上）。
+export function parseErrorReason(code: ParseErrorCode | null, pages = 0) {
   if (code === null) return null;
+  if (code === "limit_exceeded" && pages > 200) return `共 ${pages} 页，超过 200 页上限。`;
   return {
     invalid_pdf: "PDF 损坏或无法读取，请核对原文件。",
     password_required: "PDF 需要密码，本轮不支持密码输入。",

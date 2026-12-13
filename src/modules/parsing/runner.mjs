@@ -18,6 +18,8 @@ try {
   process.stdout.write(JSON.stringify({ pages, parserVersion: PARSER_VERSION, rssBytes: process.resourceUsage().maxRSS * 1024 }));
 } catch (error) {
   const allowed = ["invalid_pdf", "password_required", "limit_exceeded"];
-  process.stdout.write(JSON.stringify({ error: allowed.includes(error?.code) ? error.code : "worker_failed" }));
+  const code = allowed.includes(error?.code) ? error.code : "worker_failed";
+  const pages = Number.isInteger(error?.pages) && error.pages > 0 ? error.pages : undefined;
+  process.stdout.write(JSON.stringify({ error: code, pages }));
   process.exitCode = 1;
 }

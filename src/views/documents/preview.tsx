@@ -115,7 +115,7 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
   const total = job?.pageCount || pageCount;
   const shownPage = canRead && page?.pageNumber === pageNumber && page.jobId === jobId ? page : null;
   const working = job?.status === "queued" || job?.status === "running";
-  const parseError = parseErrorReason(job?.errorCode ?? null);
+  const parseError = parseErrorReason(job?.errorCode ?? null, job?.totalPages ?? 0);
   return <dialog className="preview-dialog" ref={dialog} onCancel={onClose} aria-labelledby="preview-title">
     <header className="preview-header"><div><p className="eyebrow">DOCUMENT / READ</p>
       <h2 id="preview-title">{document.filename}</h2></div>

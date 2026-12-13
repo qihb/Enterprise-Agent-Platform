@@ -128,13 +128,15 @@ export class PgParsing {
       return Boolean(rows[0]);
     });
   }
-  async fail(claim: Claim, code: ParseErrorCode) {
+  async fail(claim: Claim, code: ParseErrorCode, pages = 0) {
+    // 仅超页数失败会带实际页数；越界或非法值回落为 0，避免违反列约束。
+    const total = Number.isInteger(pages) && pages > 0 && pages <= 100000 ? pages : 0;
     return this.tx(async (client) => {
       if (!await this.accessible(client, claim.documentId)) return false;
       const { rows } = await client.query(`UPDATE eap.document_parse_jobs SET status='failed',error_code=$3,
-        progress_pages=0,total_pages=0,
+        progress_pages=0,total_pages=$4,
         execution_token=NULL,lease_until=NULL,completed_at=now(),updated_at=now()
-        WHERE id=$1 AND execution_token=$2 AND status='running' AND lease_until>now() RETURNING id`, [claim.id, claim.token, code]);
+        WHERE id=$1 AND execution_token=$2 AND status='running' AND lease_until>now() RETURNING id`, [claim.id, claim.token, code, total]);
       return Boolean(rows[0]);
     });
   }

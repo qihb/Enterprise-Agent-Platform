@@ -43,10 +43,10 @@ export function canStartParse(status: ParseStatus | null) {
   return status === null || status === "failed";
 }
 
-// 无正文给出扫描件提示；解析失败则透出具体原因（按 errorCode 映射）。其余状态不提示。
-export function parseHint(status: ParseStatus | null, errorCode: ParseErrorCode | null = null) {
+// 无正文给出扫描件提示；解析失败则透出具体原因（按 errorCode 映射，超页数时带实际页数）。其余状态不提示。
+export function parseHint(status: ParseStatus | null, errorCode: ParseErrorCode | null = null, pages = 0) {
   if (status === "no_text") return "可能是扫描件，暂不支持提取文字，无法用于提问。";
-  return status === "failed" ? parseErrorReason(errorCode) : null;
+  return status === "failed" ? parseErrorReason(errorCode, pages) : null;
 }
 
 export function uploadNotice(result: { duplicate?: boolean; duplicateCleanupPending?: boolean }) {
@@ -291,7 +291,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
                   {item.parseTotal > 0 ? <span className="parse-bar" aria-hidden="true"><span style={{ width: `${Math.round(item.parseProgress / item.parseTotal * 100)}%` }} /></span> : null}
                 </div>
               : <><span className={`status-badge ${parseTone(item.parseStatus)}`}>{parseLabel(item.parseStatus)}</span>
-                  {parseHint(item.parseStatus, item.parseError) ? <p className="parse-hint">{parseHint(item.parseStatus, item.parseError)}</p> : null}</>}</td>
+                  {parseHint(item.parseStatus, item.parseError, item.parseTotal) ? <p className="parse-hint">{parseHint(item.parseStatus, item.parseError, item.parseTotal)}</p> : null}</>}</td>
             <td className="row-actions">{item.status !== "deleted" ? <a href={`/api/documents/${item.id}/file`}>下载</a> : null}
               {item.status !== "deleted" ? <button className="preview-entry" onClick={() => setPreview({ document: item, page: 1 })}>解析与预览</button> : null}
               {item.status !== "deleted" && canStartParse(item.parseStatus)

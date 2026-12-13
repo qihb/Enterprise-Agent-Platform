@@ -34,6 +34,7 @@ describe("资料页面状态", () => {
     const { parseHint } = await import(modulePath);
     expect(parseHint("no_text")).toContain("扫描件");
     expect(parseHint("failed", "limit_exceeded")).toContain("200 页");
+    expect(parseHint("failed", "limit_exceeded", 213)).toContain("共 213 页");
     expect(parseHint("failed", "invalid_pdf")).toContain("损坏");
     expect(parseHint("failed", null)).toBeNull();
     expect(parseHint("succeeded")).toBeNull();

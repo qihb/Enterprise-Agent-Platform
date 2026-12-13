@@ -17,6 +17,7 @@ describe("解析正文预览", () => {
     const { parseErrorReason } = await import(labelPath);
     expect(parseErrorReason(null)).toBeNull();
     expect(parseErrorReason("limit_exceeded")).toContain("200 页");
+    expect(parseErrorReason("limit_exceeded", 213)).toBe("共 213 页，超过 200 页上限。");
     expect(parseErrorReason("storage_failed")).toContain("存储");
     expect(parseErrorReason("invalid_pdf")).toContain("损坏");
   });

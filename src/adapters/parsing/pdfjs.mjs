@@ -15,7 +15,7 @@ export async function extractPdf(bytes, { maxPages = 200, maxTextBytes = 5 * 102
   });
   try {
     const pdf = await loading.promise;
-    if (pdf.numPages > maxPages) throw Object.assign(new Error("limit_exceeded"), { code: "limit_exceeded" });
+    if (pdf.numPages > maxPages) throw Object.assign(new Error("limit_exceeded"), { code: "limit_exceeded", pages: pdf.numPages });
     // 总页数在加载后即知，先报一次 0/总页数让进度立即可见。
     onProgress?.({ pageNumber: 0, totalPages: pdf.numPages });
     const pages = [];
@@ -48,7 +48,7 @@ export async function extractPdf(bytes, { maxPages = 200, maxTextBytes = 5 * 102
   } catch (error) {
     const code = error?.code === "limit_exceeded" ? "limit_exceeded"
       : error?.name === "PasswordException" ? "password_required" : "invalid_pdf";
-    throw Object.assign(new Error(code), { code });
+    throw Object.assign(new Error(code), { code, pages: error?.pages });
   } finally {
     await loading.destroy();
   }

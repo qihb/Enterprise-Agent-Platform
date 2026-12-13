@@ -5,7 +5,7 @@ import { PARSER_VERSION } from "../../db/parsing-repository";
 
 export type ParserResult = { pages: ExtractedPage[]; parserVersion: string; rssBytes: number };
 export type ParseProgress = { page: number; total: number };
-const fail = (code: ParseErrorCode) => Object.assign(new Error(code), { code });
+const fail = (code: ParseErrorCode, pages?: number) => Object.assign(new Error(code), { code, pages });
 
 export async function runParser(bytes: Uint8Array, options: { timeoutMs?: number; signal?: AbortSignal; onProgress?: (progress: ParseProgress) => void } = {}): Promise<ParserResult> {
   if (options.signal?.aborted) throw fail("worker_failed");
@@ -50,7 +50,9 @@ export async function runParser(bytes: Uint8Array, options: { timeoutMs?: number
       try {
         const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (["invalid_pdf", "password_required", "limit_exceeded", "worker_failed"].includes(result.error)) {
-          reject(fail(result.error)); return;
+          // 超页数时子进程会带上实际页数，供上层展示「共 N 页，超过 200 页上限」。
+          const pages = Number.isInteger(result.pages) && result.pages > 0 ? result.pages as number : undefined;
+          reject(fail(result.error, pages)); return;
         }
         if (result.parserVersion !== PARSER_VERSION || !Array.isArray(result.pages)
           || !result.pages.length || result.pages.length > 200

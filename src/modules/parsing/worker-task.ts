@@ -68,10 +68,12 @@ export async function worker(once = false) {
             console.error("解析提交结果待确认，将依据持久化任务恢复。");
           } else {
             const code = (error as { code?: string }).code;
+            const pages = (error as { pages?: number }).pages;
             const allowed = ["invalid_pdf", "password_required", "limit_exceeded", "timeout"];
             const safe: ParseErrorCode = allowed.includes(code ?? "") ? code as ParseErrorCode
               : error instanceof DocumentError && ["storage_failed", "not_found"].includes(error.code) ? "storage_failed" : "worker_failed";
-            await repository.fail(claim, safe);
+            // 超页数时把探测到的实际页数一并落库，供列表/预览展示「共 N 页，超过 200 页上限」。
+            await repository.fail(claim, safe, pages);
             // 归类后的 code 供展示，同时保留真实错误，避免像「超页数」被误记为 storage_failed。
             console.error(`解析任务未完成：${safe}。`, error);
           }
