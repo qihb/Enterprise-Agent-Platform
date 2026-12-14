@@ -77,6 +77,25 @@ describe("问答入口与引用", () => {
     expect(html).toContain("未找到");
     expect(html).not.toContain("qa-citation");
   });
+  it("标注答案来源（命中的能力）", async () => {
+    const { AnswerView } = await import(qaPath);
+    const html = renderToStaticMarkup(createElement(AnswerView, {
+      onJump: () => {}, answer: { level: "l0", found: true, answer: "共 4 份资料", citations: [], source: "documents.query" },
+    }));
+    expect(html).toContain("来源 · 资料查询");
+  });
+  it("空结果按原因码给不同提示，澄清与未找到区分开", async () => {
+    const { AnswerView } = await import(qaPath);
+    const clarify = renderToStaticMarkup(createElement(AnswerView, {
+      onJump: () => {}, answer: { level: "l0", found: false, answer: null, citations: [], reason: "need_clarify" },
+    }));
+    expect(clarify).toContain("需要更明确的问题");
+    expect(clarify).not.toContain("未找到");
+    const noMatch = renderToStaticMarkup(createElement(AnswerView, {
+      onJump: () => {}, answer: { level: "l1", found: false, answer: null, citations: [], reason: "no_match" },
+    }));
+    expect(noMatch).toContain("没有找到相关资料");
+  });
   it("单份资料内提问复用同一交互并标注范围", async () => {
     const { QuestionPanel } = await import(qaPath);
     const html = renderToStaticMarkup(createElement(QuestionPanel, { documentId: "doc-1", documentName: "员工手册.pdf", onJump: () => {} }));

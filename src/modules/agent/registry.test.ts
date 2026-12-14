@@ -3,8 +3,8 @@ import { CapabilityRegistry } from "./registry";
 import type { Capability } from "./types";
 
 const stub = (name: string): Capability => ({
-  name, description: name,
-  run: async () => ({ level: "l0", found: false, answer: null, citations: [] }),
+  name, description: name, examples: [],
+  run: async () => ({ level: "l0", found: false, answer: null, citations: [], reason: "found" }),
 });
 
 describe("能力注册表", () => {

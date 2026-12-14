@@ -242,6 +242,7 @@ td:first-child { min-width: 200px; max-width: 330px; }
 .qa-hint { margin: 10px 0 0; font-size: 11px; color: var(--muted); }
 .qa-answer { margin-top: 16px; padding: 16px 18px; background: var(--paper); border-left: 3px solid var(--accent); }
 .qa-answer-scope { margin: 0 0 10px; font-size: 11px; color: var(--accent); }
+.qa-answer-source { margin: 0 0 8px; font-family: Menlo, Consolas, monospace; font-size: 11px; letter-spacing: .04em; color: var(--muted); }
 .qa-answer pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.9 "PingFang SC", sans-serif; }
 .qa-not-found { margin: 0; color: var(--muted); font-size: 14px; }
 .qa-citations { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }

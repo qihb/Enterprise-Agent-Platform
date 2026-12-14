@@ -8,8 +8,8 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   try {
     authorize(request, true);
-    const question = await questionFrom(request);
-    return json(await (await qaService()).ask({ question }));
+    const { question, history } = await questionFrom(request);
+    return json(await (await qaService()).ask({ question, history }));
   } catch (error) {
     return failure(error);
   }

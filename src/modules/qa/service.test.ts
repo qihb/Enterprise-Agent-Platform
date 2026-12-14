@@ -53,6 +53,38 @@ describe("问答服务", () => {
     expect(store.recordQuery).toHaveBeenCalledWith(null, "documents.list");
   });
 
+  it("跨库提问命中「解析状态」快路径时走元数据查询，不触发正文检索", async () => {
+    const { QaService } = await import(modulePath);
+    const store = sink();
+    const result = await new QaService(store, crypto, embedder(), null, async () => [view("手册.pdf")])
+      .ask({ question: "解析状态怎么样" });
+    expect(result).toMatchObject({ level: "l0", found: true, source: "documents.query" });
+    expect(result.answer).toContain("手册.pdf");
+    expect(store.keywordHits).not.toHaveBeenCalled();
+    expect(store.recordQuery).toHaveBeenCalledWith(null, "documents.query");
+  });
+
+  it("带历史追问时把对话交给模型，并采用改写后的问题检索", async () => {
+    const { QaService } = await import(modulePath);
+    const store = sink();
+    const model = { model: "m", complete: vi.fn(async () => '{"capability":"qa.answer","confidence":0.9,"rewrite":"谢莺的工作经历"}') };
+    const result = await new QaService(store, crypto, embedder(), model, noDocuments).ask({
+      question: "那第二份呢",
+      history: [{ role: "user", content: "我有哪些资料" }, { role: "assistant", content: "共 4 份资料" }],
+    });
+    expect(store.keywordHits).toHaveBeenCalledWith(expect.objectContaining({ query: "谢莺的工作经历" }));
+    expect(result).toMatchObject({ source: "qa.answer" });
+  });
+
+  it("模型判定意图不明确时走澄清，不检索正文", async () => {
+    const { QaService } = await import(modulePath);
+    const store = sink();
+    const model = { model: "m", complete: vi.fn(async () => "不知道") };
+    const result = await new QaService(store, crypto, embedder(), model, noDocuments).ask({ question: "你几岁了" });
+    expect(result).toMatchObject({ found: false, reason: "need_clarify", source: "agent.clarify" });
+    expect(store.keywordHits).not.toHaveBeenCalled();
+  });
+
   it("单文档问答先确认可见性，不可见即按不存在处理且不检索", async () => {
     const { QaService } = await import(modulePath);
     const store = sink({ canRead: vi.fn(async () => false) });
@@ -103,10 +135,12 @@ describe("问答服务", () => {
       keywordHits: vi.fn(async () => [{ ...hit(0, 1, "苹果"), similarity: 0.9 }]),
       vectorHits: vi.fn(async () => []),
     });
-    const model = { model: "m", complete: vi.fn(async () => "根据资料 [1]，苹果。") };
+    // 先由路由器选定 qa.answer，再由 L1 生成答案；同一模型按系统提示区分两次调用。
+    const model = { model: "m", complete: vi.fn(async (messages: { content: string }[]) =>
+      messages[0].content.includes("意图路由器") ? '{"capability":"qa.answer","confidence":0.9}' : "根据资料 [1]，苹果。") };
     const result = await new QaService(store, crypto, embedder(), model, noDocuments).ask({ question: "苹果是什么" });
-    expect(model.complete).toHaveBeenCalledTimes(1);
-    expect(result).toMatchObject({ level: "l1", found: true, answer: "根据资料 [1]，苹果。" });
+    expect(model.complete).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ level: "l1", found: true, answer: "根据资料 [1]，苹果。", source: "qa.answer" });
     expect(store.recordQuery).toHaveBeenCalledWith(null, "qa.answer");
   });
 });

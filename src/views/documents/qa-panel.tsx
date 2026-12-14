@@ -1,9 +1,14 @@
 "use client";
 
 import { useRef, useState } from "react";
+import type { Reason } from "../../modules/agent/types";
 
 // 与服务层 QUESTION_MAX_CHARS 保持一致，避免提交无效问题。
 export const MAX_QUESTION_CHARS = 200;
+// 与服务层 HISTORY_MAX_TURNS 保持一致，最多带最近若干轮。
+const HISTORY_MAX_TURNS = 8;
+
+export type AskTurn = { role: "user" | "assistant"; content: string };
 
 export type Citation = {
   documentId: string;
@@ -18,6 +23,25 @@ export type Answer = {
   found: boolean;
   answer: string | null;
   citations: Citation[];
+  reason?: Reason;
+  source?: string;
+};
+
+// 来源（命中的能力）→ 人话标签。
+const SOURCE_LABEL: Record<string, string> = {
+  "documents.list": "资料清单",
+  "documents.query": "资料查询",
+  "qa.answer": "资料问答",
+  "agent.clarify": "澄清",
+};
+
+// 空结果按原因码给不同提示，避免一律「未找到」。
+const EMPTY_TEXT: Record<Reason, string> = {
+  found: "未找到",
+  no_match: "没有找到相关资料，换个说法试试。",
+  no_permission: "你没有查看这份资料的权限。",
+  not_understood: "这个问题我没听懂，换个说法试试。",
+  need_clarify: "需要更明确的问题。",
 };
 
 export function canAsk(question: string) {
@@ -31,12 +55,12 @@ export function showsReferencedFiles(citations: Citation[]) {
   return citations.length > 1 && new Set(citations.map((item) => item.documentId)).size > 1;
 }
 
-export async function askQuestion(options: { question: string; documentId?: string; signal?: AbortSignal }) {
+export async function askQuestion(options: { question: string; documentId?: string; history?: AskTurn[]; signal?: AbortSignal }) {
   const url = options.documentId ? `/api/documents/${options.documentId}/query` : "/api/query";
   const response = await fetch(url, {
     method: "POST", cache: "no-store",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question: options.question }),
+    body: JSON.stringify({ question: options.question, history: options.history ?? [] }),
     signal: options.signal,
   });
   const data = await response.json() as { error?: { message?: string } } & Answer;
@@ -46,9 +70,12 @@ export async function askQuestion(options: { question: string; documentId?: stri
 
 export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: (citation: Citation) => void; label?: string }) {
   const showFiles = showsReferencedFiles(answer.citations);
+  const source = answer.source ? SOURCE_LABEL[answer.source] ?? answer.source : null;
   return <div className="qa-answer">
+    {source ? <p className="qa-answer-source">来源 · {source}</p> : null}
     {label ? <p className="qa-answer-scope">提问范围 · {label}</p> : null}
-    {answer.found && answer.answer ? <pre>{answer.answer}</pre> : <p className="qa-not-found">未找到</p>}
+    {answer.answer ? <pre>{answer.answer}</pre>
+      : <p className="qa-not-found">{EMPTY_TEXT[answer.reason ?? "found"]}</p>}
     {showFiles ? <ul className="qa-citations">{answer.citations.map((citation) => {
       const page = citation.pageNumber;
       return <li key={`${citation.documentId}-${page}-${citation.chunkIndex}`}>
@@ -62,7 +89,8 @@ export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: 
 }
 
 // 单份资料内提问（documentId 有值）与跨资料库提问（无值）共用同一套交互：
-// 提交问题 → 展示带出处的答案 → 点出处跳转到对应资料的对应页。
+// 提交问题 → 展示带来源与出处的答案 → 点出处跳转到对应资料的对应页。
+// 连续追问时把最近几轮问答作为 history 一并提交，供服务端结合上下文判断意图。
 export function QuestionPanel({ documentId, documentName, onJump, question, onQuestionChange }: {
   documentId?: string;
   documentName?: string;
@@ -73,6 +101,7 @@ export function QuestionPanel({ documentId, documentName, onJump, question, onQu
   const [localQuestion, setLocalQuestion] = useState("");
   const value = question ?? localQuestion;
   const [answer, setAnswer] = useState<Answer | null>(null);
+  const [turns, setTurns] = useState<AskTurn[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const action = useRef<AbortController | null>(null);
@@ -83,15 +112,25 @@ export function QuestionPanel({ documentId, documentName, onJump, question, onQu
   }
   async function submit() {
     if (busy || !canAsk(value)) return;
+    const asked = value.trim();
     const controller = new AbortController();
     action.current = controller;
     setBusy(true); setError(""); setAnswer(null);
     try {
       const result = await askQuestion({
-        question: value.trim(), documentId,
+        question: asked, documentId, history: turns.slice(-HISTORY_MAX_TURNS),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
       });
-      if (!controller.signal.aborted) setAnswer(result);
+      if (!controller.signal.aborted) {
+        setAnswer(result);
+        setTurns((previous) => {
+          const next: AskTurn[] = [...previous,
+            { role: "user", content: asked },
+            { role: "assistant", content: result.answer ?? "" },
+          ];
+          return next.slice(-HISTORY_MAX_TURNS);
+        });
+      }
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "问答请求未完成，请稍后重试。");
     } finally {
@@ -106,11 +145,11 @@ export function QuestionPanel({ documentId, documentName, onJump, question, onQu
       <div className="qa-input">
         <input id={documentId ? `qa-question-${documentId}` : "qa-question-all"} type="text"
           value={value} maxLength={MAX_QUESTION_CHARS} disabled={busy}
-          placeholder="用一句话提问，回答会标出文件名与页码"
+          placeholder="用一句话提问，回答会标出来源与出处"
           onChange={(event) => change(event.target.value)} />
         <button className="primary-button" type="submit" disabled={busy || !canAsk(value)}>{busy ? "提问中…" : "提问"}</button>
       </div>
-      <p className="qa-hint">只依据已解析的资料作答；查不到会明确回「未找到」，不编造。</p>
+      <p className="qa-hint">只依据已解析的资料作答；答不上会说明原因，不编造。</p>
     </form>
     {error ? <p className="preview-note warning" role="alert">{error}</p> : null}
     {answer ? <AnswerView answer={answer} onJump={onJump} label={documentName} /> : null}
