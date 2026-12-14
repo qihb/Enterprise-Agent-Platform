@@ -210,21 +210,22 @@ describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试�
     expect(await repo.canRead(randomUUID())).toBe(false);
   });
 
-  it("问答审计只记录事件与范围，可重复写入且支持跨库（无文档），不含正文列", async () => {
+  it("问答审计只记录事件、范围与命中的能力，可重复写入且支持跨库（无文档），不含正文列", async () => {
     const id = await document();
     const repo = await repository();
-    await repo.recordQuery(id);
-    await repo.recordQuery(id);
-    await repo.recordQuery(null);
-    const rows = await admin.query<{ document_id: string | null; actor_id: string }>(
-      "SELECT document_id, actor_id FROM eap.audit_events WHERE event_type = 'document.queried'");
+    await repo.recordQuery(id, "qa.answer");
+    await repo.recordQuery(id, "documents.list");
+    await repo.recordQuery(null, "documents.list");
+    const rows = await admin.query<{ document_id: string | null; actor_id: string; capability: string }>(
+      "SELECT document_id, actor_id, capability FROM eap.audit_events WHERE event_type = 'document.queried'");
     expect(rows.rows.filter((row) => row.document_id === id)).toHaveLength(2);
     expect(rows.rows.some((row) => row.document_id === null)).toBe(true);
     expect(rows.rows.every((row) => row.actor_id === "local-demo")).toBe(true);
+    expect(rows.rows.map((row) => row.capability).sort()).toEqual(["documents.list", "documents.list", "qa.answer"]);
     const columns = await admin.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns
         WHERE table_schema = 'eap' AND table_name = 'audit_events' ORDER BY ordinal_position`);
     expect(columns.rows.map((row) => row.column_name))
-      .toEqual(["id", "format_version", "event_type", "actor_id", "document_id", "created_at"]);
+      .toEqual(["id", "format_version", "event_type", "actor_id", "document_id", "created_at", "capability"]);
   });
 });

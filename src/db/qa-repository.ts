@@ -123,12 +123,12 @@ export class PgQa {
     });
   }
 
-  // 问答审计：只记录事件与作用范围（documentId 为 null 表示跨资料库），
+  // 问答审计：只记录事件、作用范围（documentId 为 null 表示跨资料库）与命中的能力，
   // 不含问题正文、检索片段明文或任何密钥。
-  async recordQuery(documentId: string | null) {
+  async recordQuery(documentId: string | null, capability: string) {
     return this.tx(async (client) => {
-      await client.query(`INSERT INTO eap.audit_events (id, event_type, actor_id, document_id)
-        VALUES ($1,'document.queried',$2,$3)`, [randomUUID(), LOCAL_OWNER, documentId]);
+      await client.query(`INSERT INTO eap.audit_events (id, event_type, actor_id, document_id, capability)
+        VALUES ($1,'document.queried',$2,$3,$4)`, [randomUUID(), LOCAL_OWNER, documentId, capability]);
     });
   }
 

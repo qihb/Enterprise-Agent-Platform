@@ -55,12 +55,13 @@ export async function parsingService() {
 }
 
 export async function qaService() {
-  await documentService();
+  const documents = await documentService();
   const config = readConfig();
   return new QaService(
     new PgQa(globals.eapPool!.pool),
     new ChunkCrypto(config.encryptionKey),
     embeddingProvider(config.embedding),
     llmProvider(config.llm),
+    () => documents.list(),
   );
 }
