@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import type { DocumentStatus, DocumentView } from "../../modules/documents/types";
+import { DOCUMENT_TYPES } from "../../modules/documents/taxonomy";
 import type { ParseErrorCode, ParseStatus } from "../../modules/parsing/types";
 import { parseLabel, parseErrorReason } from "../../modules/parsing/labels";
 import { MAX_PDF_BYTES } from "../../modules/documents/errors";
@@ -73,6 +74,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
   const [deleting, setDeleting] = useState<DocumentView | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
   const [parseBusyId, setParseBusyId] = useState<string | null>(null);
+  const [typeBusyId, setTypeBusyId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [preview, setPreview] = useState<{ document: DocumentView; page: number } | null>(null);
   const [crossQuestion, setCrossQuestion] = useState("");
@@ -227,6 +229,28 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     }
   }
 
+  // 人工修正资料类型：只提交受控词表内的取值，成功后局部更新，不整表刷新。
+  async function changeType(item: DocumentView, type: string) {
+    if (!type || typeBusyId) return;
+    setTypeBusyId(item.id);
+    try {
+      const response = await fetch(`/api/documents/${item.id}`, {
+        method: "PATCH", signal: AbortSignal.timeout(10000),
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ documentType: type }),
+      });
+      const data = await response.json() as ApiError & { document?: DocumentView };
+      if (!response.ok || !data.document) { setNotice(data.error?.message ?? "类型修正未完成，请重试。"); return; }
+      const updated = data.document;
+      setItems((previous) => previous.map((entry) => entry.id === item.id ? { ...entry, documentType: updated.documentType } : entry));
+      setNotice("资料类型已更新。");
+    } catch {
+      setNotice("连接中断，请刷新列表确认类型是否已更新。");
+    } finally {
+      setTypeBusyId(null);
+    }
+  }
+
   // 点跨库问答的出处：打开对应资料预览并定位到目标页，需按 id 找到列表里的资料以沿用完整视图。
   function openCitation(citation: Citation) {
     const item = items.find((entry) => entry.id === citation.documentId);
@@ -281,8 +305,15 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         <div className="list-heading"><h2 id="list-title">资料列表 <span>{loaded ? items.length : "--"}</span></h2>
           <div className="list-controls"><input type="search" aria-label="搜索文件名" placeholder="搜索文件名" value={search} onChange={(event) => setSearch(event.target.value)} />
             <button className="text-button" onClick={() => { setChecking(true); void load(); }} disabled={checking || Boolean(upload)}>{checking ? "检查中…" : "重新检查"}</button></div></div>
-        {loaded && shown.length ? <div className="table-wrap"><table><thead><tr><th>文件名</th><th>大小</th><th>上传时间</th><th>资料状态</th><th>解析</th><th>操作</th></tr></thead>
+        {loaded && shown.length ? <div className="table-wrap"><table><thead><tr><th>文件名</th><th>类型</th><th>大小</th><th>上传时间</th><th>资料状态</th><th>解析</th><th>操作</th></tr></thead>
           <tbody>{shown.map((item) => <tr key={item.id}><td><span className="pdf-label">PDF</span><span className="filename">{item.filename}</span></td>
+            <td>{item.status !== "deleted"
+              ? <select className="type-select" value={item.documentType ?? ""} disabled={typeBusyId !== null || Boolean(upload)}
+                  aria-label={`设置「${item.filename}」的资料类型`} onChange={(event) => void changeType(item, event.target.value)}>
+                  <option value="" disabled>未分类</option>
+                  {DOCUMENT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+                </select>
+              : <span className="status-badge parse-idle">{item.documentType ?? "未分类"}</span>}</td>
             <td>{formatSize(item.sizeBytes)}</td><td>{new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })}</td>
             <td><span className={`status-badge status-${item.status}`}>{statusLabel(item.status, item.cleanupPending)}</span></td>
             <td>{item.parseStatus === "running" || item.parseStatus === "queued"

@@ -77,12 +77,12 @@ describe("问答入口与引用", () => {
     expect(html).toContain("未找到");
     expect(html).not.toContain("qa-citation");
   });
-  it("标注答案来源（命中的能力）", async () => {
+  it("标注答案来源（统一入口）", async () => {
     const { AnswerView } = await import(qaPath);
     const html = renderToStaticMarkup(createElement(AnswerView, {
-      onJump: () => {}, answer: { level: "l0", found: true, answer: "共 4 份资料", citations: [], source: "documents.query" },
+      onJump: () => {}, answer: { level: "l0", found: true, answer: "共 4 份资料", citations: [], source: "agent.ask" },
     }));
-    expect(html).toContain("来源 · 资料查询");
+    expect(html).toContain("来源 · 资料库");
   });
   it("空结果按原因码给不同提示，澄清与未找到区分开", async () => {
     const { AnswerView } = await import(qaPath);

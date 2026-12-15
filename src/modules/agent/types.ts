@@ -6,24 +6,9 @@ export type Reason = "found" | "no_match" | "no_permission" | "not_understood" |
 // 一轮历史会话，由前端随请求带回；服务端不落库。
 export type Turn = { role: "user" | "assistant"; content: string };
 
-// 一次提问的上下文：问题、范围、历史会话，以及路由为能力填入的参数。
-export type AgentContext = {
-  question: string;
-  documentId: string | null;
-  history: readonly Turn[];
-  params: Readonly<Record<string, unknown>>;
-};
+// 一次提问的成本/可观测计数：模型调用次数、取数次数、引用条数。
+// 只作观测与成本预算用，不含问题正文或任何密文；落库仍复用 audit_events，不新增列。
+export type QueryStats = { modelCalls: number; toolCalls: number; citations: number };
 
-// 能力执行结果 = 现有答案格式 + 原因码；来源由编排层补上。
-export type AgentResult = AnswerResult & { reason: Reason; source?: string };
-
-// 能力：名字、说明、示例问法与执行入口。参数由路由填在上下文里。
-export type Capability = {
-  name: string;
-  description: string;
-  examples: readonly string[];
-  run(context: AgentContext): Promise<AgentResult>;
-};
-
-// 路由决策：选中哪个能力、填入哪些参数，以及（结合历史会话）改写后的独立问题。rewrite 仅用于检索/执行，缺省即原问题。
-export type RouteDecision = { capability: string; params: Record<string, unknown>; rewrite?: string };
+// 一次提问的最终结果 = 作答层结果 + 原因码；来源与计数由编排层补上。
+export type AgentResult = AnswerResult & { reason: Reason; source?: string; stats?: QueryStats };

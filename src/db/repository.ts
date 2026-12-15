@@ -12,7 +12,7 @@ export interface SqlPool {
 }
 
 const fields = `d.id, d.filename, d.size_bytes AS "sizeBytes", d.storage_key AS "storageKey",
-  d.content_hash AS "contentHash", d.owner_id AS "ownerId", d.status,
+  d.content_hash AS "contentHash", d.owner_id AS "ownerId", d.status, d.document_type AS "documentType",
   d.created_at::text AS "createdAt", d.updated_at::text AS "updatedAt",
   d.deleted_at::text AS "deletedAt", d.cleanup_pending AS "cleanupPending"`;
 const visible = `d.owner_id = $1 AND EXISTS (
@@ -101,6 +101,16 @@ export class PgDocuments implements DocumentRepository {
     return this.transaction(async (client) => {
       const { rows } = await client.query<DocumentRecord>(`SELECT ${fields} FROM eap.documents d
         WHERE ${visible} AND d.id = $2 AND d.status = 'stored'`, [LOCAL_OWNER, id]);
+      return rows[0] ?? null;
+    });
+  }
+
+  // 人工修正资料类型：只允许可见且在用的资料，不可见即按不存在处理。
+  async setDocumentType(id: string, documentType: string) {
+    return this.transaction(async (client) => {
+      const { rows } = await client.query<DocumentRecord>(`UPDATE eap.documents d
+        SET document_type = $2, updated_at = GREATEST(now(), d.updated_at)
+        WHERE ${visible} AND d.id = $3 AND d.status = 'stored' RETURNING ${fields}`, [LOCAL_OWNER, documentType, id]);
       return rows[0] ?? null;
     });
   }

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { QueryStats } from "../modules/agent/types";
 import { DocumentError, LOCAL_OWNER } from "../modules/documents/errors";
 import { CHUNK_MAX_COUNT } from "../modules/qa/chunking";
 import type { ChunkCrypto } from "../modules/qa/crypto";
@@ -123,26 +124,44 @@ export class PgQa {
     });
   }
 
-  // 问答审计：只记录事件、作用范围（documentId 为 null 表示跨资料库）与命中的能力，
+  // 问答审计：只记录事件、作用范围（documentId 为 null 表示跨资料库）、命中的能力与成本计数，
   // 不含问题正文、检索片段明文或任何密钥。
-  async recordQuery(documentId: string | null, capability: string) {
+  async recordQuery(documentId: string | null, capability: string, metrics: QueryStats | null = null) {
     return this.tx(async (client) => {
-      await client.query(`INSERT INTO eap.audit_events (id, event_type, actor_id, document_id, capability)
-        VALUES ($1,'document.queried',$2,$3,$4)`, [randomUUID(), LOCAL_OWNER, documentId, capability]);
+      await client.query(`INSERT INTO eap.audit_events (id, event_type, actor_id, document_id, capability, metrics)
+        VALUES ($1,'document.queried',$2,$3,$4,$5)`,
+      [randomUUID(), LOCAL_OWNER, documentId, capability, metrics ? JSON.stringify(metrics) : null]);
     });
   }
 
-  // 关键词路：按 pg_trgm 相似度排序取候选。中文短查询在 trigram 归一化下分数天然偏低，
-  // 故不加相似度阈值过滤，改由上层 RRF 融合与向量路共同决定最终排序。
+  // 关键词路：以 word_similarity 为主排序（把查询当「词」去匹配正文里的连续片段，
+  // 比整串 similarity 更适合中文短查询嵌在长正文中的情形），similarity 作次排序。
+  // 仍不加相似度阈值过滤，最终排序交由上层 RRF 融合、向量路与覆盖率重排共同决定。
   async keywordHits(input: RecallInput & { query: string }): Promise<KeywordHit[]> {
     assertRecall(input.limit);
     return this.read(async (client) => {
       const { rows } = await client.query<KeywordHit>(`SELECT ${hitFields},
-        similarity(c.search_text, $1) AS "similarity"
+        similarity(c.search_text, $1) AS "similarity",
+        word_similarity($1, c.search_text) AS "wordSimilarity"
         ${hitJoins}
         WHERE ${hitVisible} AND ${hitScope}
-        ORDER BY "similarity" DESC, c.document_id, c.chunk_index
+        ORDER BY "wordSimilarity" DESC, "similarity" DESC, c.document_id, c.chunk_index
         LIMIT $4`, [input.query, LOCAL_OWNER, input.documentId ?? null, input.limit]);
+      return rows;
+    });
+  }
+
+  // 页级读取：取某份资料某一页的全部分块（仍以密文返回，由上层解密），供「读某一页」按需取数。
+  // 与召回走同一套身份 + ACL 可见性，越权读取的页一律取不到。
+  async pageHits(input: { documentId: string; pageNumber: number }): Promise<ChunkHit[]> {
+    if (!Number.isInteger(input.pageNumber) || input.pageNumber < 1 || input.pageNumber > 200) {
+      throw new DocumentError("database_failed");
+    }
+    return this.read(async (client) => {
+      const { rows } = await client.query<ChunkHit>(`SELECT ${hitFields}
+        ${hitJoins}
+        WHERE ${hitVisible} AND c.document_id = $1 AND c.page_no = $3
+        ORDER BY c.chunk_index`, [input.documentId, LOCAL_OWNER, input.pageNumber]);
       return rows;
     });
   }

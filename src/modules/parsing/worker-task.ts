@@ -8,6 +8,8 @@ import { PgQa } from "../../db/qa-repository";
 import { ChunkCrypto } from "../qa/crypto";
 import { embeddingProvider } from "../qa/embedding";
 import { indexDocument } from "../qa/indexing";
+import { classifyDocument } from "../documents/taxonomy";
+import { documentView } from "../documents/types";
 import { PageCrypto } from "./crypto";
 import { runParser } from "./runner";
 import type { ParseErrorCode } from "./types";
@@ -40,7 +42,8 @@ export async function worker(once = false) {
       if (claim) {
         try {
           // Verify authorization again around file I/O; the final transaction checks once more.
-          if (!await documents.find(claim.documentId)) continue;
+          const record = await documents.find(claim.documentId);
+          if (!record) continue;
           const bytes = await storage.read(claim.storageKey);
           if (!await documents.find(claim.documentId)) continue;
           let lastProgress = 0;
@@ -54,6 +57,11 @@ export async function worker(once = false) {
           const published = await repository.publish(claim, result.pages, crypto);
           // 索引与解析解耦：正文已落库即算成功，索引失败仅降级，不把已完成的任务改写为失败。
           if (published) {
+            // 解析后按文件名自动打标；人工已修正过（非空）则不覆盖，类型推断失败也不影响解析结果。
+            if (documentView(record).documentType === null) {
+              const type = classifyDocument(record.filename);
+              if (type) await documents.setDocumentType(claim.documentId, type).catch(() => {});
+            }
             try {
               await indexDocument(qa, chunkCrypto, embedder, { documentId: claim.documentId, jobId: claim.id,
                 pages: result.pages.map((page) => ({ pageNumber: page.pageNumber, text: page.text })) });

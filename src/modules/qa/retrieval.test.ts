@@ -88,3 +88,24 @@ describe("检索融合（双路召回 + RRF）", () => {
     expect(out.map((chunk: { text: string }) => chunk.text)).toEqual(["ok"]);
   });
 });
+
+describe("中文检索增强（覆盖率重排）", () => {
+  it("中文按二元切分，同时保留拉丁/数字词", async () => {
+    const { queryTokens, coverage } = await import(modulePath);
+    expect(queryTokens("报销上限")).toEqual(["报销", "销上", "上限"]);
+    expect(queryTokens("AI 简历")).toEqual(["ai", "简历"]);
+    expect(queryTokens("  ")).toEqual([]);
+    expect(coverage("报销上限", "本制度说明报销上限为 5000 元")).toBe(1);
+    expect(coverage("报销上限", "与报销无关")).toBeCloseTo(1 / 3, 12);
+    expect(coverage("报销上限", "")).toBe(0);
+  });
+
+  it("覆盖率重排把更贴合查询的片段提前", async () => {
+    const { retrieve } = await import(modulePath);
+    const crypto = await cipher();
+    const weak = { ...chunkOf(crypto, { documentId: "doc-x", chunkIndex: 0, text: "与报销无关的内容" }), similarity: 0.9 };
+    const strong = { ...chunkOf(crypto, { documentId: "doc-y", chunkIndex: 0, text: "报销上限为 5000 元" }), similarity: 0.5 };
+    const out = await retrieve(sink([weak, strong], []) as never, crypto, { query: "报销上限", embedding: null });
+    expect(out.map((chunk: { documentId: string }) => chunk.documentId)).toEqual(["doc-y", "doc-x"]);
+  });
+});

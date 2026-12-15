@@ -30,6 +30,12 @@ async function setup() {
     },
     async list() { return records; },
     async find(id: string) { return records.find((item) => item.id === id && item.status !== "deleted") ?? null; },
+    async setDocumentType(id: string, documentType: string) {
+      const item = records.find((record) => record.id === id && record.status !== "deleted");
+      if (!item) return null;
+      item.documentType = documentType;
+      return item;
+    },
     async markDeleted(id: string) {
       const item = records.find((record) => record.id === id);
       if (!item) return null;
@@ -139,5 +145,13 @@ describe("资料功能（数据库替身，不算真实入库验证）", () => {
     const { DocumentError } = await import("./errors");
     store.read = async () => { throw new DocumentError("not_found"); };
     await expect(service.file(saved.document.id)).rejects.toMatchObject({ code: "storage_failed" });
+  });
+  it("人工修正资料类型：受控词表内可取，越权与非法取值都被拒绝", async () => {
+    const { service } = await setup();
+    const saved = await service.upload("制度.pdf", new Response(pdf).body);
+    await expect(service.setType(saved.document.id, "制度")).resolves.toMatchObject({ document: { documentType: "制度" } });
+    await expect(service.setType(saved.document.id, "不存在的类型")).rejects.toMatchObject({ code: "invalid_type" });
+    await expect(service.setType("not-a-uuid", "制度")).rejects.toMatchObject({ code: "not_found" });
+    await expect(service.setType("00000000-0000-4000-8000-000000000000", "制度")).rejects.toMatchObject({ code: "not_found" });
   });
 });

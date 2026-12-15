@@ -1,13 +1,11 @@
-import { DocumentError } from "../documents/errors";
 import type { ChatMessage, LlmProvider } from "../../adapters/llm/types";
+import { DocumentError } from "../documents/errors";
+import type { DocumentView } from "../documents/types";
 import type { Turn } from "../agent/types";
-import { RRF_K, RESULT_LIMIT, type RetrievedChunk } from "./retrieval";
+import { buildAnswerPrompt, documentMetaLine, type ToolSpec } from "./policy";
+import { RESULT_LIMIT, type RetrievedChunk } from "./retrieval";
 
-// 双路召回都在头名命中时的 RRF 分（1/(k+1) 两次）；达到即视为高置信，直接回片段（L0）。
-export const L0_MIN_SCORE = 2 / (RRF_K + 1);
 export const SNIPPET_MAX_CHARS = 300;
-// 模型在资料不足时必须原样输出该标记，用于判定「未找到」。
-export const NOT_FOUND = "未找到";
 
 export type AnswerCitation = {
   documentId: string;
@@ -38,44 +36,45 @@ const citationOf = (chunk: RetrievedChunk): AnswerCitation => ({
 const fragmentsText = (citations: AnswerCitation[]) =>
   citations.map((item, index) => `[${index + 1}] ${item.filename} 第${item.pageNumber}页：${item.snippet}`).join("\n\n");
 
-// 组装给 LLM 的提示：最近对话（若有）+ 上下文逐条编号并标注出处，明确限定只能依据资料作答。
-export function buildPrompt(question: string, chunks: RetrievedChunk[], history: readonly Turn[] = []) {
-  const context = chunks
-    .map((chunk, index) => `[${index + 1}] ${chunk.filename} 第${chunk.pageNumber}页\n${chunk.text.trim()}`)
-    .join("\n\n");
-  const recent = history.slice(-4)
-    .map((turn) => `${turn.role === "user" ? "问" : "答"}：${turn.content}`)
-    .join("\n");
-  const historyBlock = recent ? `最近对话：\n${recent}\n\n` : "";
-  return {
-    system: "你是企业资料问答助手。只能依据提供的资料片段作答，不得编造或使用资料之外的知识。"
-      + `回答时用 [序号] 标注依据；若资料不足以回答，只输出「${NOT_FOUND}」，不要补充其他内容。`,
-    user: `${historyBlock}资料片段：\n${context}\n\n问题：${question}`,
-  };
+// 降级（模型不可用 / 超时）：不带整篇正文，只回「资料清单 + 命中片段」，绝不静默回「未找到」。
+function degradeText(documents: readonly DocumentView[], citations: AnswerCitation[]) {
+  const parts: string[] = [];
+  if (documents.length) {
+    parts.push(`当前资料（${documents.length} 份）：\n${documents.map((document) => `- ${documentMetaLine(document)}`).join("\n")}`);
+  }
+  if (citations.length) parts.push(`相关片段：\n${fragmentsText(citations)}`);
+  return parts.join("\n\n");
 }
 
-// 分级生成：命中不足直接「未找到」；高置信或未配置 LLM 时返回原文片段（L0），否则调 LLM 归纳（L1）。
+// 统一作答：编排层已取好「资料清单 + 相关片段」，这里一次性归纳，口径只在这一处。
+// 有模型 → L1 归纳作答；无模型（降级）→ L0 原样列出清单与片段。
 export async function answer(
-  input: { question: string; chunks: RetrievedChunk[]; history?: readonly Turn[] },
+  input: {
+    question: string; documents: readonly DocumentView[]; chunks: readonly RetrievedChunk[]; history?: readonly Turn[];
+    tools?: readonly ToolSpec[]; extra?: readonly string[];
+  },
   llm: LlmProvider | null,
 ): Promise<AnswerResult> {
   const question = input.question.trim();
   const chunks = input.chunks.slice(0, RESULT_LIMIT);
-  if (!question || !chunks.length) return { level: "l0", found: false, answer: null, citations: [] };
+  if (!question) return { level: "l0", found: false, answer: null, citations: [] };
 
   const citations = chunks.map(citationOf);
-  if (!llm || chunks[0].score >= L0_MIN_SCORE) {
-    return { level: "l0", found: true, answer: fragmentsText(citations), citations };
+  // 资料清单或召回片段全空：库里没有任何可用材料，如实「未找到」。
+  if (!input.documents.length && !citations.length) {
+    return { level: "l0", found: false, answer: null, citations: [] };
   }
+  if (!llm) return { level: "l0", found: true, answer: degradeText(input.documents, citations), citations };
 
-  const prompt = buildPrompt(question, chunks, input.history ?? []);
+  const prompt = buildAnswerPrompt({
+    question, documents: input.documents, chunks, history: input.history ?? [],
+    tools: input.tools, extra: input.extra ?? [],
+  });
   const messages: ChatMessage[] = [
     { role: "system", content: prompt.system },
     { role: "user", content: prompt.user },
   ];
-  const text = await llm.complete(messages).catch(() => { throw new DocumentError("llm_failed"); });
-  if (text === NOT_FOUND || text.startsWith(NOT_FOUND)) {
-    return { level: "l1", found: false, answer: null, citations: [] };
-  }
+  const text = (await llm.complete(messages).catch(() => { throw new DocumentError("llm_failed"); })).trim();
+  if (!text) return { level: "l1", found: false, answer: null, citations };
   return { level: "l1", found: true, answer: text, citations };
 }

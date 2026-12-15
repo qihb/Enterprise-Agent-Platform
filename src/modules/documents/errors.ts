@@ -4,6 +4,7 @@ export const errors = {
   invalid_pdf: [400, "请选择有效的 PDF 文件。"],
   too_large: [413, "单个 PDF 不能超过 100 MB。"],
   not_found: [404, "资料不存在或已不可访问。"],
+  invalid_type: [400, "资料类型不在受控范围内。"],
   storage_failed: [503, "文件保存或读取失败，请稍后重试。"],
   database_failed: [503, "数据库暂不可用，资料操作未完成。"],
   save_uncertain: [503, "保存结果尚未确认，请刷新资料列表后再重试。"],

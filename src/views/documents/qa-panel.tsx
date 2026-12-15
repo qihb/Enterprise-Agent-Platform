@@ -27,12 +27,9 @@ export type Answer = {
   source?: string;
 };
 
-// 来源（命中的能力）→ 人话标签。
+// 来源 → 人话标签。统一入口后不再区分「能力」，对外只报一个来源。
 const SOURCE_LABEL: Record<string, string> = {
-  "documents.list": "资料清单",
-  "documents.query": "资料查询",
-  "qa.answer": "资料问答",
-  "agent.clarify": "澄清",
+  "agent.ask": "资料库",
 };
 
 // 空结果按原因码给不同提示，避免一律「未找到」。

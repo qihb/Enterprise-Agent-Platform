@@ -153,6 +153,8 @@ td:first-child { min-width: 200px; max-width: 330px; }
 .filename { overflow-wrap: anywhere; }
 .pdf-label { display: inline-block; color: #705947; font: 9px Menlo, monospace; padding: 3px; border: 1px solid #d5c5b7; margin-right: 10px; vertical-align: middle; }
 .status-badge { color: var(--accent); background: #e5ebdf; padding: 3px 7px; white-space: nowrap; font-size: 10px; }
+.type-select { border: 0; border-bottom: 1px solid var(--line); background: transparent; font-size: 11px; padding: 3px 0; color: var(--ink); max-width: 96px; }
+.type-select:disabled { color: var(--muted); }
 .status-failed, .status-deleted { background: #eee1d5; color: #815534; }
 .status-badge.parse-idle { background: #e7e7e0; color: #6f7869; }
 .status-badge.parse-active { background: #e6e2cf; color: #6b6236; }
