@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1000" width="1240" height="1000" role="img" aria-labelledby="title desc">
+  <title id="title">集团企业 Agent 平台目标架构</title>
+  <desc id="desc">服务集团约 4,000 人。员工通过统一身份进入 Agent，按授权检索知识和查询实时业务，输出带出处的答案。图下方说明数据处理、外发控制和试点门槛。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#586d85"/>
+    </marker>
+    <style>
+      text { font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #172e45; }
+      .kicker { font-size: 14px; font-weight: 700; letter-spacing: 2px; fill: #315ab9; }
+      .title { font-size: 36px; font-weight: 700; }
+      .sub { font-size: 17px; fill: #455c74; }
+      .heading { font-size: 21px; font-weight: 700; }
+      .body { font-size: 15px; fill: #3b536b; }
+      .foot { font-size: 14px; fill: #455c74; }
+      .white { fill: #fff; }
+      .muted-white { fill: #dce8f8; }
+      .edge { fill: none; stroke: #586d85; stroke-width: 2; marker-end: url(#arrow); }
+      .card { fill: #fff; stroke: #c7d4e4; }
+    </style>
+  </defs>
+
+  <rect width="1240" height="1000" fill="#f3f6fa"/>
+  <rect x="40" y="28" width="6" height="102" rx="3" fill="#315ab9"/>
+  <text x="64" y="48" class="kicker">ENTERPRISE AGENT PLATFORM / TARGET ARCHITECTURE</text>
+  <text x="64" y="91" class="title">集团企业 Agent 平台 · 目标架构</text>
+  <text x="64" y="121" class="sub">服务集团约 4,000 人：企业知识库 + 受授权的实时业务查询</text>
+  <rect x="939" y="33" width="261" height="37" rx="18" fill="#e4ecfc"/>
+  <text x="1069.5" y="57" text-anchor="middle" class="body">目标态 · 不代表已实现或已验收</text>
+
+  <rect class="card" x="40" y="154" width="252" height="87" rx="12"/>
+  <text x="60" y="187" class="heading">员工入口</text>
+  <text x="60" y="214" class="body">集团门户 / 飞书等</text>
+  <path class="edge" d="M292 198 H323"/>
+  <rect class="card" x="326" y="154" width="371" height="87" rx="12"/>
+  <text x="346" y="187" class="heading">统一身份与组织授权</text>
+  <text x="346" y="214" class="body">SSO · 员工 / 群组 / 部门 / 子公司</text>
+  <path class="edge" d="M697 198 H728"/>
+  <rect x="731" y="154" width="469" height="87" rx="12" fill="#183450"/>
+  <text x="751" y="187" class="heading white">统一 Agent 编排</text>
+  <text x="751" y="214" class="body muted-white">按问题走一路或两路；模型不直接持有数据权限</text>
+
+  <path class="edge" d="M965 241 V264 H321 V292"/>
+  <path class="edge" d="M965 241 V264 H919 V292"/>
+  <rect x="40" y="295" width="562" height="235" rx="14" fill="#e8f0ff" stroke="#a9bfea"/>
+  <rect x="638" y="295" width="562" height="235" rx="14" fill="#e6f4f0" stroke="#9ecabf"/>
+  <text x="62" y="330" class="heading">A · 企业知识问答</text>
+  <text x="660" y="330" class="heading">B · 实时业务查询</text>
+  <rect class="card" x="62" y="347" width="518" height="75" rx="9"/>
+  <text x="78" y="375" class="body">检索前核对组织范围、源 ACL、密级和生效版本</text>
+  <text x="78" y="400" class="body">关键词 + 向量召回；打开引用或原件时再次鉴权</text>
+  <rect class="card" x="660" y="347" width="518" height="75" rx="9"/>
+  <text x="676" y="375" class="body">受控只读工具：校验员工、参数和数据范围</text>
+  <text x="676" y="400" class="body">限制返回量与超时；查权威 API，不直接查业务库</text>
+  <text x="62" y="451" class="body">知识来源：飞书知识库 / 受控文件库等</text>
+  <text x="62" y="476" class="body">增量同步内容、版本、权限和删除 → 解析 / 索引</text>
+  <text x="62" y="501" class="body">PostgreSQL + pgvector · 私有对象存储 · 后台 worker</text>
+  <text x="660" y="451" class="body">业务来源：OA / ERP / 工单等（按授权逐个接入）</text>
+  <text x="660" y="476" class="body">请求时查询权威系统；实时业务记录不进入知识索引</text>
+  <text x="660" y="501" class="body">先接一个系统的一个只读场景；写入不属于本阶段</text>
+
+  <path class="edge" d="M321 530 V562"/>
+  <path class="edge" d="M919 530 V562"/>
+  <rect class="card" x="40" y="565" width="1160" height="130" rx="14"/>
+  <text x="62" y="598" class="heading">证据归并与受控作答</text>
+  <text x="62" y="624" class="body">知识证据：文档、版本、章节 / 页码；业务证据：来源系统、查询时间、记录链接</text>
+  <text x="62" y="649" class="body">无证据、查无记录、无权限、服务不可用，按不同情况提示</text>
+  <text x="62" y="674" class="body">模型输出不授予权限；没有外发许可时，不走外部模型，改走批准的本地或结构化返回路径</text>
+  <path class="edge" d="M620 695 V722"/>
+  <rect x="40" y="725" width="1160" height="57" rx="12" fill="#e4ecfc"/>
+  <text x="620" y="760" text-anchor="middle" class="heading">员工答案 · 区分知识依据与业务事实 · 原始证据可追溯</text>
+
+  <rect x="40" y="809" width="1160" height="126" rx="14" fill="#fff7e6" stroke="#dab679"/>
+  <text x="62" y="843" class="heading">集团试点门槛 · 贯穿两条链路</text>
+  <text x="62" y="871" class="body">组织隔离与撤权验证 · 最小权限与脱敏审计 · 外发策略覆盖 LLM / Embedding（可读 ≠ 可外发）</text>
+  <text x="62" y="896" class="body">Web 与 worker 独立扩容 · 限流、监控和告警 · 数据库与文件备份恢复演练</text>
+  <text x="62" y="921" class="body">先验证一个部门、一个真实知识源、一个只读业务查询；用真实负载测容量、延迟和模型配额</text>
+
+  <text x="40" y="971" class="foot">2026-12-15 · 4,000 人是覆盖范围，不是并发量。方框表示逻辑职责，不要求独立微服务。</text>
+</svg>

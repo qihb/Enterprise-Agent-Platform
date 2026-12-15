@@ -1,14 +1,27 @@
 # Enterprise Agent Platform
 
-面向本机验证的 PDF 资料库与只读资料问答 Agent。支持上传、解析进度与失败原因、原 PDF 和逐页正文对照、资料分类，以及带页码出处的单份和跨资料库问答。
+## 项目终极目标
 
-实现口径更新：2026-12-15。当前是本机单用户原型，不是已完成生产认证和多租户隔离的平台。
+**建设面向集团公司约 4,000 名员工的企业级 Agent 平台，在统一入口提供企业知识库问答和受授权的实时业务查询。**
+
+- **知识库问答**：员工只能检索有权访问、当前有效的集团知识，答案能回到原文及其版本、章节或页码。
+- **实时业务查询**：通过受控只读工具查询权威业务系统，在员工授权范围内返回结果并注明来源与查询时间。涉及制度和业务状态的问题，答案区分制度依据和业务事实。
+
+约 4,000 人指目标覆盖范围，不是并发指标。阶段范围、技术选型和交付顺序可以按验证结果调整，但不能取代或缩减终极目标。
+
+![集团企业 Agent 平台目标架构：知识问答与实时业务查询双链路](docs/architecture/group-agent-target-architecture.svg)
+
+## 当前实现
+
+截至 2026-12-15，项目是本机单用户 PDF 资料库与只读资料问答原型。支持上传、解析进度与失败原因、原 PDF 和逐页正文对照、资料分类，以及带页码出处的单份和跨资料库问答。集团身份与组织隔离、权威知识源同步和实时业务系统接入尚未实现；上图是目标态，不是生产验收结果。
 
 ## 文档导航
 
 - [系统架构、数据表与 API](docs/architecture/overview.md)
 - [技术选型与取舍](docs/architecture/evolution-plan.md)
-- [页面交互与数据流](docs/architecture/project-architecture.md)
+- [当前页面交互与数据流](docs/architecture/project-architecture.md)
+- [集团目标架构图（SVG）](docs/architecture/group-agent-target-architecture.svg)
+- [早期阶段架构图（历史稿）](docs/architecture/project-architecture.png)
 - [统一问答编排、工具与边界](docs/architecture/qa-agent-architecture.md)
 - [分块、索引与排障](docs/architecture/document-chunking.md)
 - [功能交付状态与历史计划](docs/plans/iteration-roadmap.md)
