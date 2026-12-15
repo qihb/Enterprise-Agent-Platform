@@ -1,5 +1,7 @@
 # 资料解析失败原因展示 · 落地计划
 
+> 历史交付记录。当前失败码、状态和展示入口见[系统架构](../architecture/overview.md)与[页面交互](../architecture/project-architecture.md)。
+
 **目标**：解析失败时，列表与预览都能看到**具体失败原因**（而非只显示「解析失败」），并让 worker 失败日志记录**真实错误**，避免像 `storage_failed` 那样被误记。
 
 **痛点**：

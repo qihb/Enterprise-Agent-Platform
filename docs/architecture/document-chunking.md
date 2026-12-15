@@ -1,6 +1,6 @@
 # 文档分块与索引 · 设计说明
 
-更新日期：2026-12-09。记录资料问答（RAG）阶段「publish 之后」的完整加工流程：算法逐行、具体算例、其他方案对比、落库细节与排障调参。
+更新日期：2026-12-15。本文只讲正文发布后的分块与索引；问答编排见[统一问答架构](qa-agent-architecture.md)。
 
 > 本文针对「`publish()` 之后卡住」的理解盲点，把那之后的全部加工彻底拆开。理解前提：`publish()` 完成即逐页密文正文已入 `eap.document_pages`。
 
@@ -28,7 +28,7 @@
 
 ---
 
-# 1. 分块算法彻底展开（[chunking.ts](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/modules/qa/chunking.ts)）
+# 1. 分块算法彻底展开（[chunking.ts](../../src/modules/qa/chunking.ts)）
 
 ## 1.1 三个常量与三个小工具
 
@@ -168,18 +168,18 @@ for each page:
 
 ## 2.2 为什么最终定了现在这套
 
-1. **确定性 + 可测**：同样的输入必得同样的块，便于写单测（[chunking.test.ts](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/modules/qa/chunking.test.ts)）和排查。
+1. **确定性 + 可测**：同样的输入必得同样的块，便于写单测（[chunking.test.ts](../../src/modules/qa/chunking.test.ts)）和排查。
 2. **零额外依赖**：不引入分句器/tokenizer/语义模型，本地进程轻。
 3. **块长有硬上界**：单块 ≤400 字，适配 `bge-small` 的 512 token 窗口，不会超长被模型截断。
 4. **与页边界对齐**：`pageNumber` 保留下来，检索命中后能精确跳回「第几页」。
-5. **重叠兜底切点**：只有硬切才产生重叠，用 60 字（约 15%）防止关键词正好落在切口两侧漏召回。
+5. **重叠兜底切点**：页内封块时尝试复制上块末尾 60 字，正常段落换块和硬切都可能产生搭接；装不下就不加搭接。
 6. **暗合「递归切分」思路**：优先尊重最大的分隔符（空行段落），其次才退化到硬切——这类方案在 RAG 里是公认够用的基线。
 
 一句话：**不是最先进，但是「够用 + 确定 + 零依赖 + 可定位」的平衡点**。
 
 ---
 
-# 3. 拆完怎么落库（[qa-repository.ts](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/db/qa-repository.ts) + [003_document_qa.sql](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/db/migrations/003_document_qa.sql)）
+# 3. 拆完怎么落库（[qa-repository.ts](../../src/db/qa-repository.ts) + [003_document_qa.sql](../../src/db/migrations/003_document_qa.sql)）
 
 ![落库事务与降级](./images/03-persist-and-degrade.png)
 
@@ -201,11 +201,11 @@ for each page:
 | `embeddingVersion` | `embedding_version` | text, 1~100 | 与向量同写同空 |
 | — | `created_at` | timestamptz | 默认 `now()` |
 
-**关键点：明文 `search_text` 和密文 `text_cipher` 都存。** 因为加密后就无法做 `LIKE`/模糊匹配，关键词检索必须读明文列；密文列则是为了之后展示原句时能解回来。
+**关键点：明文 `search_text` 和密文 `text_cipher` 都存。** 关键词路读明文列，展现片段前对候选密文认证解密。`eap_v1_app` 对分块表有 `SELECT` 权限；数据库和备份均可能暴露正文，不能只按密文管理。
 
 维度那一列是**写死的 `vector(512)`**——这是个非常重要的排障点，后面第 5 节会讲。
 
-## 3.2 加密怎么做（[crypto.ts](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/modules/qa/crypto.ts)）
+## 3.2 加密怎么做（[crypto.ts](../../src/modules/qa/crypto.ts)）
 
 ```
 key = HKDF-SHA256(masterKey, salt="eap-chunk-v1", info="document-chunk-text", 32字节)
@@ -286,7 +286,7 @@ aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
 | embedding_model | `Xenova/bge-small-zh-v1.5` |
 | embedding_version | `local-cls-normalized-v1` |
 
-阶段 2 检索时：关键词路读 `search_text`，向量路读 `embedding`，两路 RRF 融合后按 `(document_id, chunk_index, page_no)` 定位，再用 `text_cipher` 解出原句给答案引用。
+当前检索：两路先限定所有者、显式 ACL、文档状态与请求范围。关键词按 `word_similarity`、`similarity` 排序，向量按余弦距离排序；各取最多 20 条，经 RRF 融合后解密最多 10 个候选，再做词元覆盖率重排取前 5 条。词元覆盖率是轻量重排，不是独立模型或中文全文分词索引。
 
 ---
 
@@ -296,30 +296,30 @@ aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
 
 | 现象 | 最可能原因 | 查什么（SQL/日志） | 怎么修 |
 |---|---|---|---|
-| `document_chunks` **0 行** | 解析没成功 | `SELECT status FROM eap.document_parse_jobs` | 若非 succeeded，先修解析 |
+| `document_chunks` **0 行** | 解析未完成，或刚发布正文、索引尚未结束 | `SELECT status FROM eap.document_parse_jobs` | 检查任务状态；`partial` 也可能有可索引的文本页 |
 | `document_chunks` **0 行** | 归属/ACL 不符 → `accessible()` 返回 false（**静默**） | `SELECT owner_id,status FROM eap.documents`；`SELECT * FROM eap.document_acl` | owner 必须是 `local-demo`、status=`stored`、ACL 有 `can_read` |
 | `document_chunks` **0 行** | 整页无文本（no_text） | `SELECT extraction_status FROM eap.document_pages` | 扫描件/图片 PDF 无文本层，属预期 |
-| `document_chunks` **0 行** | 索引抛错被吞 | worker 日志 `分块索引未完成，逐页正文已保留。` | 看堆栈定位（多在 replaceChunks 校验或 DB） |
+| `document_chunks` **0 行** | 索引未发布 | worker 日志 `分块索引未完成，逐页正文已保留。` | 核查迁移、权限、维度和块数；通用日志不附索引异常堆栈 |
 | 有块但 **embedding 全 NULL** | 嵌入失败 → 降级纯关键词 | 日志 `语义指纹生成失败，分块已按纯关键词索引。` | 查 `EMBEDDING_HOST` 可达性（被墙→`hf-mirror`）、模型是否已下载到 `cacheDir`、维度 |
 | INSERT 报 **维度不符** | 配置维度 ≠ 列 `vector(512)` | 看报错 `expected 512 dimensions` | 改 `EMBEDDING_DIMENSIONS=512` 或迁移改列（换模型常见坑） |
 | 整批被拒 `database_failed` | 结构校验不过 | 代码/数据：chunkIndex 是否 0 连续、page 是否越界、text 是否空 | 属代码 bug；页数 >200 也会触发 |
-| 有块但**页数 >200 的页面缺块** | `page_no CHECK 1..200` | 文档页数 | 超 200 页资料当前模型不支持 |
+| 超过 200 页，整份资料没有索引 | 解析阶段超限，不是仅缺第 201 页之后的块 | 解析错误码、总页数 | 分拆资料后重新上传 |
 | 检索召回**太碎/太粗** | 块大小不合适 | — | 调 `CHUNK_MAX_CHARS` |
 | 关键词**漏召回**（正好在切口） | 重叠不足 | — | 调大 `CHUNK_OVERLAP_CHARS` |
 | 重跑后**数量对不上** | 整篇替换是「先删后插」 | `SELECT count(*), max(created_at)` | 事务失败会回滚保留旧数据；成功则 created_at 更新 |
 
-> **重点提醒**：解析成功与索引成功是**解耦**的（[worker-task.ts](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/modules/parsing/worker-task.ts#L49-L56) 用 try/catch 吞掉索引异常）。所以「任务 succeeded 但 chunks 空/无向量」不会反映在任务状态里，**只能靠 worker stdout 日志 + 直接查表**。这是刻意的取舍：正文落库才是成功，索引是增值品。
+> **重点提醒**：[worker](../../src/modules/parsing/worker-task.ts) 先提交逐页正文，再按文件名尝试分类并建索引。索引没有独立状态；Embedding 失败仍可写纯关键词块，若分块事务失败则本次索引不生效。授权排查时看 worker 日志和只读计数，不把明文或密钥输出到普通日志。
 
 ## 5.2 可调参数一览
 
 | 参数 | 位置 | 默认 | 调大 | 调小 |
 |---|---|---|---|---|
-| `CHUNK_MAX_CHARS` | [chunking.ts](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/modules/qa/chunking.ts#L2) | 400 | 块更少更粗，上下文更全，但定位更模糊 | 块更多更细，定位准，但可能语义不全 |
-| `CHUNK_OVERLAP_CHARS` | [chunking.ts](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/modules/qa/chunking.ts#L3) | 60 | 搭接更多，切口漏召回更少，但冗余/存储增加 | 减小则搭接少，0 则无重叠 |
-| `EMBEDDING_BATCH` | [indexing.ts](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/modules/qa/indexing.ts#L7) | 32 | 吞吐高、内存占用大 | 更省内存、更慢 |
-| `CHUNK_MAX_COUNT` | [chunking.ts](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/modules/qa/chunking.ts#L4) | 4096 | 受 DB `chunk_index 0..4095` 限制，改需同步迁移 | — |
-| `EMBEDDING_DIMENSIONS` | [config.ts](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/src/db/config.ts#L20-L59) | 512 | **必须 == 列维度 512**，否则写入失败 | 同上 |
-| `EMBEDDING_PROVIDER/MODEL/HOST/CACHE_DIR` | 同 config | local / bge-small / hf / ~/.cache | 见 [.env.example](file:///Users/qihaibing/Documents/Trae/enterprise-agent-platform/.env.example) | — |
+| `CHUNK_MAX_CHARS` | [chunking.ts](../../src/modules/qa/chunking.ts) | 400 | 块更少更粗，上下文更全，但定位更模糊 | 块更多更细，定位准，但可能语义不全 |
+| `CHUNK_OVERLAP_CHARS` | [chunking.ts](../../src/modules/qa/chunking.ts) | 60 | 搭接更多，切口漏召回更少，但冗余/存储增加 | 减小则搭接少，0 则无重叠 |
+| `EMBEDDING_BATCH` | [indexing.ts](../../src/modules/qa/indexing.ts) | 32 | 吞吐高、内存占用大 | 更省内存、更慢 |
+| `CHUNK_MAX_COUNT` | [chunking.ts](../../src/modules/qa/chunking.ts) | 4096 | 受 DB `chunk_index 0..4095` 限制，改需同步迁移 | 分块过多时整批拒绝，不是截取前 N 块 |
+| `EMBEDDING_DIMENSIONS` | [config.ts](../../src/db/config.ts) | 512 | 存储列为 `vector(512)`；改维度须迁移并重建索引 | 同上 |
+| `EMBEDDING_PROVIDER/MODEL/HOST/CACHE_DIR` | 同 config | local / BGE / Hugging Face / `~/.cache/enterprise-agent-platform/embeddings` | 见 [.env.example](../../.env.example) | 换模型时查询和索引需要使用同一模型 |
 
 ## 5.3 常用排查 SQL
 
@@ -338,7 +338,7 @@ SELECT vector_dims(embedding), count(*) FROM eap.document_chunks
 WHERE document_id = $1 GROUP BY 1;
 
 -- 关键词路能否命中
-SELECT chunk_index, page_no, left(search_text, 40)
+SELECT chunk_index, page_no
 FROM eap.document_chunks
 WHERE document_id = $1 AND search_text ILIKE '%缺陷检测%';
 ```
@@ -352,8 +352,8 @@ publish 成功（逐页密文正文入 document_pages）
   → chunkPages：按空行段落「装箱」，超长段硬切+60字重叠，产出跨页全局连续的 chunkIndex
   → embedder.embed：每块算 512 维向量（32 一批）
   → replaceChunks：加密正文 + 明文 search_text + 向量 → 事务内 ACL 复查、整篇删旧插新
-  → 任一步失败都不改写「解析成功」，最多退化为纯关键词（信息只在 worker 日志里）
-检索侧（阶段2）：search_text 走 pg_trgm 关键词路，embedding 走 pgvector 向量路，RRF 融合
+  → Embedding 失败可退为纯关键词；整个索引写入失败则本次分块不生效，均不改写解析状态
+检索侧：pg_trgm + pgvector → RRF → 词元覆盖率重排 → Top 5
 ```
 
 ---

@@ -1,6 +1,6 @@
 # 企业 Agent 平台 · 页面交互结构
 
-更新日期：2026-11-19。展示当前已有实现，不代表用户已验收所有范围。
+更新日期：2026-12-15。下图跟随当前实现，替代早期同名 PNG/SVG 页面图。
 
 ```mermaid
 flowchart TD
@@ -15,20 +15,35 @@ flowchart TD
     Upload --> API["文档接口：所属人 / ACL / 状态校验"]
     API --> Store["仓库外 AES-256-GCM 原文件"]
     API --> Meta["PostgreSQL 文档 / ACL / 审计"]
+    View --> List["资料列表：名称筛选 / 类型编辑 / 解析状态"]
     View --> Preview["解析与预览弹窗"]
-    Preview --> Enqueue["手动入队 / 状态查询"]
+    List --> Enqueue["手动入队 / 轮询状态与进度"]
+    Preview --> Enqueue
+    List --> Classify["受控资料类型更新"]
+    Classify --> Meta
     Enqueue --> Job["PostgreSQL 持久化解析任务"]
     Job --> Worker["独立 Node 后台：租约 / 执行令牌"]
     Store --> Worker
     Worker --> PDFJS["可终止 PDF.js 子进程"]
     PDFJS --> Pages["事务发布逐页正文密文"]
     Pages --> Read["授权单页查询与认证解密"]
+    Pages --> Index["发布后分类 / 建分块索引"]
     Read --> Text["React 纯文本正文"]
     Store --> Original["授权读取原 PDF / 本地 canvas 渲染"]
     Text --> Preview
     Original --> Preview
+    View --> Cross["跨资料库提问"]
+    Preview --> Single["当前资料提问"]
+    Cross --> Agent["统一问答编排：清单 + 相关片段"]
+    Single --> Agent
+    Index --> Agent
+    Meta --> Agent
+    Agent --> Answer["清单或答案 + 可点页码引用"]
+    Answer --> Preview
 ```
 
-桌面原 PDF / 正文双栏、手机切换，合成三页 PDF 的解析、切页、空页、刷新和服务重启后读取、删除后拒绝访问已验证。删除取消任务并删除派生页面，保留元数据和审计；已传输内容无法撤回。
+桌面原 PDF / 正文双栏、手机切换。列表和预览显示排队、进度或失败原因；超过 200 页时可显示探测到的实际页数。PDF.js 的 worker、字体、CMap 和 WASM 通过本地资源路由加载，不依赖 CDN。
 
-真实上传进度与取消、中文复杂版面质量、容量性能和备份恢复尚未实测；本轮没有 OCR、检索或问答。运行与安全边界见 [README](../../README.md)，具体状态见[实施计划](../plans/2026-11-07-v1-engineering-compatibility.md)。
+问答历史由各自问答组件在内存中维护，页面重载不恢复，服务端不持久化。单份答案点引用跳到当前资料对应页；跨库答案点引用打开对应资料并定位。没有 OCR，扫描件仍可看原 PDF，但不代表有正文索引。
+
+运行见 [README](../../README.md)，模块、数据表和安全边界见[系统架构](overview.md)，交付和验证范围见[功能交付路线](../plans/iteration-roadmap.md)。
