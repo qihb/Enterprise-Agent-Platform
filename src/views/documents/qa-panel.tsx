@@ -1,7 +1,13 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { Loader2, Search } from "lucide-react";
 import type { Reason } from "../../modules/agent/types";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 
 // 与服务层 QUESTION_MAX_CHARS 保持一致，避免提交无效问题。
 export const MAX_QUESTION_CHARS = 200;
@@ -69,19 +75,25 @@ export async function askQuestion(options: { question: string; documentId?: stri
 export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: (citation: Citation) => void; label?: string }) {
   const showFiles = showsReferencedFiles(answer.citations);
   const source = answer.source ? SOURCE_LABEL[answer.source] ?? answer.source : null;
-  return <div className="qa-answer">
-    {source ? <p className="qa-answer-source">来源 · {source}</p> : null}
-    {answer.externalBlocked ? <p className="qa-compliance-badge">已启用本地合规回答 · 包含未批准外发或受限资料，未发送到外部模型</p> : null}
-    {label ? <p className="qa-answer-scope">提问范围 · {label}</p> : null}
-    {answer.answer ? <pre>{answer.answer}</pre>
-      : <p className="qa-not-found">{EMPTY_TEXT[answer.reason ?? "found"]}</p>}
-    {showFiles ? <ul className="qa-citations">{answer.citations.map((citation) => {
+  return <div className="flex flex-col gap-3">
+    {source ? <p className="font-mono text-[11px] tracking-[0.08em] text-ink-muted uppercase">来源 · {source}</p> : null}
+    {answer.externalBlocked ? (
+      <Alert>
+        <AlertDescription>已启用本地合规回答 · 包含未批准外发或受限资料，未发送到外部模型</AlertDescription>
+      </Alert>
+    ) : null}
+    {label ? <p className="text-xs text-ink-muted">提问范围 · {label}</p> : null}
+    {answer.answer
+      ? <pre className="rounded-lg border border-border bg-surface-muted p-3 text-sm whitespace-pre-wrap text-ink">{answer.answer}</pre>
+      : <p className="rounded-lg border border-dashed border-line-strong p-3 text-sm text-ink-muted">{EMPTY_TEXT[answer.reason ?? "found"]}</p>}
+    {showFiles ? <ul className="flex flex-wrap gap-2">{answer.citations.map((citation) => {
       const page = citation.pageNumber;
       return <li key={`${citation.documentId}-${page}-${citation.chunkIndex}`}>
-        <button type="button" className="qa-citation" onClick={() => onJump(citation)}
+        <Button type="button" variant="outline" size="sm" onClick={() => onJump(citation)}
           aria-label={`打开 ${citation.filename} 第 ${page} 页`}>
-          <span className="qa-citation-file">{citation.filename}</span><span>第 {page} 页</span>
-        </button>
+          <span className="font-medium">{citation.filename}</span>
+          <span className="text-ink-muted">第 {page} 页</span>
+        </Button>
       </li>;
     })}</ul> : null}
   </div>;
@@ -136,21 +148,23 @@ export function QuestionPanel({ documentId, documentName, onJump, question, onQu
       if (!controller.signal.aborted) setBusy(false);
     }
   }
-  return <section className="qa-panel" aria-label={documentName ? "针对这份资料提问" : "跨资料库提问"}>
-    <form className="qa-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <label htmlFor={documentId ? `qa-question-${documentId}` : "qa-question-all"}>
+  return <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4" aria-label={documentName ? "针对这份资料提问" : "跨资料库提问"}>
+    <form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <Label htmlFor={documentId ? `qa-question-${documentId}` : "qa-question-all"} className="text-[13px]">
         {documentName ? `针对「${documentName}」提问` : "跨资料库提问"}
-      </label>
-      <div className="qa-input">
-        <input id={documentId ? `qa-question-${documentId}` : "qa-question-all"} type="text"
-          value={value} maxLength={MAX_QUESTION_CHARS} disabled={busy}
+      </Label>
+      <div className="flex items-center gap-2">
+        <Input id={documentId ? `qa-question-${documentId}` : "qa-question-all"} type="text"
+          className="flex-1" value={value} maxLength={MAX_QUESTION_CHARS} disabled={busy}
           placeholder="用一句话提问，回答会标出来源与出处"
           onChange={(event) => change(event.target.value)} />
-        <button className="btn btn--primary" type="submit" disabled={busy || !canAsk(value)}>{busy ? "提问中…" : "提问"}</button>
+        <Button type="submit" disabled={busy || !canAsk(value)}>
+          {busy ? <><Loader2 className="animate-spin" />提问中…</> : <><Search />提问</>}
+        </Button>
       </div>
-      <p className="qa-hint">只依据已解析的资料作答；答不上会说明原因，不编造。</p>
+      <p className={cn("text-xs text-ink-muted")}>只依据已解析的资料作答；答不上会说明原因，不编造。</p>
     </form>
-    {error ? <p className="preview-note warning" role="alert">{error}</p> : null}
+    {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
     {answer ? <AnswerView answer={answer} onJump={onJump} label={documentName} /> : null}
   </section>;
 }

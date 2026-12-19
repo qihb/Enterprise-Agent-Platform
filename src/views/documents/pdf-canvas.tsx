@@ -64,9 +64,10 @@ export function PdfCanvas({ documentId, pageNumber, onPageCount, onFailure }: {
     })().catch(() => { if (!cancelled) onFailure("本页 PDF 渲染失败，请下载原文件核对。"); });
     return () => { cancelled = true; task?.cancel(); };
   }, [pdf, pageNumber, width, onFailure]);
-  return <div className="pdf-canvas-host" ref={host}>
-    <p className="pdf-loading" hidden={readyPage === pageNumber}>正在读取原 PDF…</p>
+  return <div className="relative flex max-h-[70vh] w-full justify-center overflow-auto rounded-lg bg-surface-sunken" ref={host}>
+    <p className="absolute p-6 text-sm text-ink-muted" hidden={readyPage === pageNumber}>正在读取原 PDF…</p>
     <canvas ref={canvas} aria-label={`原 PDF 第 ${pageNumber} 页`}
+      className="max-w-full"
       style={{ visibility: readyPage === pageNumber ? "visible" : "hidden" }} />
   </div>;
 }

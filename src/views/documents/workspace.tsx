@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Download, Inbox, Loader2, MoreHorizontal, Upload } from "lucide-react";
 import type { ActorContext, AuthProviderName, DepartmentNode, DirectoryUser } from "../../modules/auth/types";
 import type { DocumentClassification, DocumentListScope, DocumentStatus, DocumentView } from "../../modules/documents/types";
 import { DOCUMENT_TYPES } from "../../modules/documents/taxonomy";
@@ -12,8 +14,21 @@ import { parseLabel, parseErrorReason } from "../../modules/parsing/labels";
 import { MAX_PDF_BYTES } from "../../modules/documents/errors";
 import { QuestionPanel, type Citation } from "./qa-panel";
 import { AppShell } from "../shell/app-shell";
-import { toast } from "../ui/toast";
-import { InboxIcon, MoreIcon, UploadIcon } from "../ui/icons";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 
 const DocumentPreview = dynamic(() => import("./preview").then((module) => module.DocumentPreview), { ssr: false });
 
@@ -35,7 +50,7 @@ export function statusLabel(status: DocumentStatus, pending: boolean) {
   return "已保存";
 }
 
-// 解析徽章配色：沿用 status-badge 基础样式，仅按状态调色。
+// 解析徽章配色：沿用同一基础样式，仅按状态调色。
 export function parseTone(status: ParseStatus | null) {
   if (status === null || status === "cancelled") return "parse-idle";
   if (status === "queued" || status === "running") return "parse-active";
@@ -72,6 +87,21 @@ type SortKey = "filename" | "size" | "createdAt" | "status";
 type SortDir = "asc" | "desc";
 const PAGE_SIZE = 20;
 
+const CLASS_LABEL: Record<DocumentClassification, string> = {
+  internal: "内部（internal）",
+  confidential: "保密（confidential）",
+  restricted: "严格受限（restricted · 禁止外发）",
+};
+
+function parseToneClass(status: ParseStatus | null) {
+  const tone = parseTone(status);
+  if (tone === "parse-failed") return "bg-danger-soft text-danger";
+  if (tone === "parse-warn") return "bg-warning-soft text-warning";
+  if (tone === "parse-active") return "bg-info-soft text-info";
+  if (tone === "parse-ok") return "bg-success-soft text-success";
+  return "bg-surface-sunken text-ink-muted";
+}
+
 function compareDocuments(a: DocumentView, b: DocumentView, key: SortKey, dir: SortDir) {
   let result = 0;
   if (key === "filename") result = a.filename.localeCompare(b.filename, "zh-CN");
@@ -79,10 +109,6 @@ function compareDocuments(a: DocumentView, b: DocumentView, key: SortKey, dir: S
   else if (key === "status") result = statusLabel(a.status, a.cleanupPending).localeCompare(statusLabel(b.status, b.cleanupPending), "zh-CN");
   else result = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
   return dir === "asc" ? result : -result;
-}
-
-function closeRowMenu(target: HTMLElement) {
-  target.closest("details")?.removeAttribute("open");
 }
 
 async function fetchAuthMe(signal: AbortSignal) {
@@ -129,8 +155,6 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
   const input = useRef<HTMLInputElement>(null);
   const xhr = useRef<XMLHttpRequest | null>(null);
   const uploadLock = useRef(false);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const publishDialog = useRef<HTMLDialogElement>(null);
 
   const deptName = useCallback((id: string | null | undefined) => {
     if (!id) return "";
@@ -142,7 +166,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
       setActor(null);
       setLoaded(false);
       setItems([]);
-      toast("登录状态已失效，请重新登录。", "error");
+      toast.error("登录状态已失效，请重新登录。");
       router.replace("/login");
       return;
     }
@@ -150,7 +174,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
       setUnavailable(data.error?.code === "not_configured");
       setLoaded(false);
       setItems([]);
-      toast(data.error?.message ?? "资料列表暂不可用，请稍后重试。", "error");
+      toast.error(data.error?.message ?? "资料列表暂不可用，请稍后重试。");
       return;
     }
     setItems(data.documents);
@@ -161,7 +185,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
   const listFailed = useCallback(() => {
     setLoaded(false);
     setItems([]);
-    toast("无法连接本地服务，请检查服务是否运行。", "error");
+    toast.error("无法连接本地服务，请检查服务是否运行。");
   }, []);
 
   const loadAll = useCallback(async (targetScope: DocumentListScope = scope) => {
@@ -174,7 +198,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         setActor(null);
         setLoaded(false);
         setItems([]);
-        toast(me.data.error?.message ?? "服务暂不可用，请检查配置。", "error");
+        toast.error(me.data.error?.message ?? "服务暂不可用，请检查配置。");
         return;
       }
       setProvider(me.data.provider ?? null);
@@ -210,7 +234,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
             setUnavailable(me.data.error?.code === "not_configured");
             setLoaded(false);
             setItems([]);
-            toast(me.data.error?.message ?? "服务暂不可用，请检查配置。", "error");
+            toast.error(me.data.error?.message ?? "服务暂不可用，请检查配置。");
             return;
           }
           setProvider(me.data.provider ?? null);
@@ -246,16 +270,6 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     };
   }, [initialUnavailable, applyList, listFailed, scope, router]);
 
-  useEffect(() => {
-    if (deleting) dialog.current?.showModal();
-    else dialog.current?.close();
-  }, [deleting]);
-
-  useEffect(() => {
-    if (publishing) publishDialog.current?.showModal();
-    else publishDialog.current?.close();
-  }, [publishing]);
-
   // 列表内有任务在排队或解析时轮询刷新，全部结束后自动停止。
   const parsing = Boolean(actor) && items.some((item) => item.parseStatus === "queued" || item.parseStatus === "running");
   useEffect(() => {
@@ -281,11 +295,11 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         body: JSON.stringify({ externalUserId }),
       });
       const data = await response.json() as ApiError;
-      if (!response.ok) { toast(data.error?.message ?? "切换身份失败。", "error"); return; }
+      if (!response.ok) { toast.error(data.error?.message ?? "切换身份失败。"); return; }
       setPreview(null);
       await loadAll(scope);
     } catch {
-      toast("切换身份失败，请重试。", "error");
+      toast.error("切换身份失败，请重试。");
     } finally {
       setChecking(false);
     }
@@ -299,7 +313,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
       setItems([]);
       setLoaded(false);
       setPreview(null);
-      toast("已退出登录。", "success");
+      toast.success("已退出登录。");
       router.replace("/login");
     }
   }
@@ -307,13 +321,13 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
   function select(file: File | undefined) {
     if (!file || uploadLock.current) return;
     const invalid = validateFile(file);
-    if (invalid) { toast(invalid, "error"); return; }
+    if (invalid) { toast.error(invalid); return; }
     if (unavailable || !loaded || !actor) {
-      toast("请先登录且确保本地保存服务可用后再上传。", "error");
+      toast.error("请先登录且确保本地保存服务可用后再上传。");
       return;
     }
     if (!actor.canUpload) {
-      toast("暂未开通资料上传权限，请联系平台或部门管理员配置。", "error");
+      toast.error("暂未开通资料上传权限，请联系平台或部门管理员配置。");
       return;
     }
     uploadLock.current = true;
@@ -330,18 +344,18 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     const finish = () => { uploadLock.current = false; setUpload(null); xhr.current = null; };
     request.onload = async () => {
       let data: ApiError & { duplicate?: boolean; duplicateCleanupPending?: boolean; document?: DocumentView };
-      try { data = JSON.parse(request.responseText); } catch { finish(); toast("上传响应无效，请刷新列表确认结果。", "error"); return; }
+      try { data = JSON.parse(request.responseText); } catch { finish(); toast.error("上传响应无效，请刷新列表确认结果。"); return; }
       finish();
       if (request.status >= 200 && request.status < 300 && data.document) {
         await loadAll(scope);
-        toast(uploadNotice(data), "success");
+        toast.success(uploadNotice(data));
       } else {
-        toast(data.error?.message ?? "上传未完成，请刷新列表确认后再试。", "error");
+        toast.error(data.error?.message ?? "上传未完成，请刷新列表确认后再试。");
       }
     };
-    request.onerror = () => { finish(); toast("连接中断，请刷新列表确认是否已保存。", "error"); };
-    request.ontimeout = () => { finish(); toast("上传超时，请刷新列表确认是否已保存。", "error"); };
-    request.onabort = () => { finish(); toast("上传已取消；若已发送完成，请刷新列表确认保存结果。", "info"); };
+    request.onerror = () => { finish(); toast.error("连接中断，请刷新列表确认是否已保存。"); };
+    request.ontimeout = () => { finish(); toast.error("上传超时，请刷新列表确认是否已保存。"); };
+    request.onabort = () => { finish(); toast.info("上传已取消；若已发送完成，请刷新列表确认保存结果。"); };
     request.send(file);
   }
 
@@ -353,12 +367,12 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         method: "DELETE", signal: AbortSignal.timeout(10000),
       });
       const data = await response.json() as ApiError & { cleanupPending?: boolean };
-      if (!response.ok) { toast(data.error?.message ?? "删除未完成，请重试。", "error"); return; }
+      if (!response.ok) { toast.error(data.error?.message ?? "删除未完成，请重试。"); return; }
       setDeleting(null);
       await loadAll(scope);
-      toast(data.cleanupPending ? "资料已停用，不可读取；文件清理待重试。" : "资料已删除。", "success");
+      toast.success(data.cleanupPending ? "资料已停用，不可读取；文件清理待重试。" : "资料已删除。");
     } catch {
-      toast("连接中断，请刷新列表确认删除结果。", "error");
+      toast.error("连接中断，请刷新列表确认删除结果。");
     } finally {
       setBusyDelete(false);
     }
@@ -389,12 +403,12 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         }),
       });
       const data = await response.json() as ApiError;
-      if (!response.ok) { toast(data.error?.message ?? "发布未完成，请重试。", "error"); return; }
+      if (!response.ok) { toast.error(data.error?.message ?? "发布未完成，请重试。"); return; }
       setPublishing(null);
       await loadAll(scope);
-      toast(`已发布给「${deptName(publishDept)}」，本部门同事只读可见，部门管理员可管理。`, "success");
+      toast.success(`已发布给「${deptName(publishDept)}」，本部门同事只读可见，部门管理员可管理。`);
     } catch {
-      toast("连接中断，请刷新列表确认发布结果。", "error");
+      toast.error("连接中断，请刷新列表确认发布结果。");
     } finally {
       setBusyShare(false);
     }
@@ -406,11 +420,11 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     try {
       const response = await fetch(`/api/documents/${item.id}/revoke`, { method: "POST" });
       const data = await response.json() as ApiError;
-      if (!response.ok) { toast(data.error?.message ?? "撤权未完成，请重试。", "error"); return; }
+      if (!response.ok) { toast.error(data.error?.message ?? "撤权未完成，请重试。"); return; }
       await loadAll(scope);
-      toast(`已撤回「${item.filename}」的部门共享，其他成员即时不可见。`, "success");
+      toast.success(`已撤回「${item.filename}」的部门共享，其他成员即时不可见。`);
     } catch {
-      toast("连接中断，请刷新列表确认撤权结果。", "error");
+      toast.error("连接中断，请刷新列表确认撤权结果。");
     } finally {
       setBusyShare(false);
     }
@@ -424,11 +438,11 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         method: "POST", signal: AbortSignal.timeout(10000),
       });
       const data = await response.json() as ApiError;
-      if (!response.ok) { toast(data.error?.message ?? "解析请求未完成，请重试。", "error"); return; }
+      if (!response.ok) { toast.error(data.error?.message ?? "解析请求未完成，请重试。"); return; }
       await loadAll(scope);
-      toast("已提交解析，可在列表中查看进度。", "success");
+      toast.success("已提交解析，可在列表中查看进度。");
     } catch {
-      toast("连接中断，请刷新列表确认解析状态。", "error");
+      toast.error("连接中断，请刷新列表确认解析状态。");
     } finally {
       setParseBusyId(null);
     }
@@ -444,12 +458,12 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         body: JSON.stringify({ documentType: type }),
       });
       const data = await response.json() as ApiError & { document?: DocumentView };
-      if (!response.ok || !data.document) { toast(data.error?.message ?? "类型修正未完成，请重试。", "error"); return; }
+      if (!response.ok || !data.document) { toast.error(data.error?.message ?? "类型修正未完成，请重试。"); return; }
       const updated = data.document;
       setItems((previous) => previous.map((entry) => entry.id === item.id ? { ...entry, documentType: updated.documentType } : entry));
-      toast("资料类型已更新。", "success");
+      toast.success("资料类型已更新。");
     } catch {
-      toast("连接中断，请刷新列表确认类型是否已更新。", "error");
+      toast.error("连接中断，请刷新列表确认类型是否已更新。");
     } finally {
       setTypeBusyId(null);
     }
@@ -457,7 +471,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
 
   function openCitation(citation: Citation) {
     const item = items.find((entry) => entry.id === citation.documentId);
-    if (!item) { toast("该资料来源已不在列表中，无法打开；请刷新后重试。", "error"); return; }
+    if (!item) { toast.error("该资料来源已不在列表中，无法打开；请刷新后重试。"); return; }
     setPreview({ document: item, page: citation.pageNumber });
   }
 
@@ -472,6 +486,8 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     ...(actor?.managedDepartmentIds ?? []),
     ...(actor?.primaryDepartmentId ? [actor.primaryDepartmentId] : []),
   ])];
+  const publishDeptItems = publishableDeptIds.map((id) => ({ value: id, label: deptName(id) }));
+  const typeItems = [{ value: "", label: "未分类" }, ...DOCUMENT_TYPES.map((type) => ({ value: type, label: type }))];
   const uploadDisabled = Boolean(upload) || Boolean(actor && !actor.canUpload);
   const filtered = items.filter((item) => item.filename.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const sorted = [...filtered].sort((a, b) => compareDocuments(a, b, sortKey, sortDir));
@@ -486,26 +502,33 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     : "";
 
   const sortButton = (column: SortKey, label: string) => (
-    <button type="button" className={`th-sort${sortKey === column ? " is-active" : ""}`} onClick={() => toggleSort(column)}>
+    <Button type="button" variant="ghost" size="xs"
+      className={cn("-ml-2 text-ink-muted", sortKey === column && "text-ink")}
+      onClick={() => toggleSort(column)}>
       {label}
-      <span className="th-sort-mark" aria-hidden="true">{sortKey === column ? (sortDir === "asc" ? "▲" : "▼") : "↕"}</span>
-    </button>
+      <span aria-hidden="true">{sortKey === column ? (sortDir === "asc" ? "▲" : "▼") : "↕"}</span>
+    </Button>
   );
 
-  const mockSwitcher = actor && provider === "mock" && mockUsers.length ? (
-    <select
-      className="type-select"
-      aria-label="快速切换测试账号"
+  const activeMockUsers = mockUsers.filter((u) => u.status === "active");
+  const mockSwitcher = actor && provider === "mock" && activeMockUsers.length ? (
+    <Select
+      items={activeMockUsers.map((u) => ({ value: u.externalUserId, label: `切换：${u.displayName}（${deptName(u.primaryDepartmentId)}）` }))}
       value={actor.externalUserId}
       disabled={checking}
-      onChange={(event) => void quickSwitchMock(event.target.value)}
+      onValueChange={(value) => void quickSwitchMock(value as string)}
     >
-      {mockUsers.filter((u) => u.status === "active").map((u) => (
-        <option key={u.userKey} value={u.externalUserId}>
-          切换：{u.displayName}（{deptName(u.primaryDepartmentId)}）
-        </option>
-      ))}
-    </select>
+      <SelectTrigger size="sm" aria-label="快速切换测试账号" className="min-w-[180px]">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {activeMockUsers.map((u) => (
+          <SelectItem key={u.userKey} value={u.externalUserId}>
+            切换：{u.displayName}（{deptName(u.primaryDepartmentId)}）
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   ) : null;
 
   return (
@@ -517,256 +540,278 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
       topbarExtra={mockSwitcher}
       onLogout={() => void logout()}
     >
-      <main className="workspace document-workspace">
-        <section className="document-intro" aria-labelledby="project-title">
+      <main className="flex flex-col gap-6">
+        <section className="flex flex-wrap items-end justify-between gap-6" aria-labelledby="project-title">
           <div>
-            <p className="eyebrow">KNOWLEDGE / 资料管理</p>
-            <h1 id="project-title">资料库<span className="title-dot">.</span></h1>
-            <p className="summary">从一份 PDF 开始，按部门权限安全整理、共享与问答。</p>
+            <p className="font-mono text-[11px] font-semibold tracking-[0.16em] text-primary uppercase">Knowledge / 资料管理</p>
+            <h1 id="project-title" className="mt-2 text-2xl font-bold tracking-tight">资料库<span className="text-primary">.</span></h1>
+            <p className="mt-1 max-w-[76ch] text-sm text-ink-muted">从一份 PDF 开始，按部门权限安全整理、共享与问答。</p>
           </div>
-          <div className="document-count"><strong>{count}</strong><span>可见资料</span></div>
+          <div className="flex flex-col items-end">
+            <strong className="font-mono text-3xl leading-none tracking-tight text-ink">{count}</strong>
+            <span className="text-xs text-ink-muted">可见资料</span>
+          </div>
         </section>
 
-        <nav className="feature-steps" aria-label="功能流程">
-          <span className="step"><span className="step-index">01</span>身份登录与上传</span>
-          <span className="step"><span className="step-index">02</span>解析、预览与发布</span>
-          <span className="step"><span className="step-index">03</span>受控提问与引用</span>
+        <nav className="flex flex-wrap gap-2" aria-label="功能流程">
+          {[["01", "身份登录与上传"], ["02", "解析、预览与发布"], ["03", "受控提问与引用"]].map(([index, label]) => (
+            <span key={index} className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs text-ink-muted">
+              <span className="font-mono text-[11px] font-semibold text-primary">{index}</span>{label}
+            </span>
+          ))}
         </nav>
 
         {unavailable ? (
-          <aside className="setup-note">
-            <strong>本地保存尚未配置</strong>
-            <p>请检查专用数据库和文件加密密钥配置，配置有效后才能保存资料。</p>
-            <a href="#configuration">查看配置说明</a>
-          </aside>
+          <Alert className="max-w-[760px]">
+            <AlertTitle>本地保存尚未配置</AlertTitle>
+            <AlertDescription>
+              请检查专用数据库和文件加密密钥配置，配置有效后才能保存资料。
+              <a href="#configuration" className="ml-1 font-medium">查看配置说明</a>
+            </AlertDescription>
+          </Alert>
         ) : null}
 
         {!unavailable && authChecked && !actor ? (
-          <aside className="setup-note">
-            <strong>请先登录企业身份</strong>
-            <p>
+          <Alert className="max-w-[760px]">
+            <AlertTitle>请先登录企业身份</AlertTitle>
+            <AlertDescription>
               {provider === "feishu"
                 ? "请使用飞书账号登录后查看、上传或提问有权访问的资料。"
                 : "当前处于隔离测试身份源，请前往登录页选择测试角色（平台管理员 / 部门管理员 / 员工）开始体验。"}
-            </p>
-            <Link href="/login">前往登录</Link>
-          </aside>
+              <Link href="/login" className="ml-1 font-medium">前往登录</Link>
+            </AlertDescription>
+          </Alert>
         ) : null}
 
         {actor && !actor.canUpload ? (
-          <aside className="setup-note">
-            <strong>当前账号未开通资料上传权限</strong>
-            <p>你仍可浏览、下载和提问已授权给你的部门资料；如需上传，请联系平台管理员或获授权的部门管理员开通。</p>
-            {canAccessPermissions ? <Link href="/admin/permissions">前往权限配置</Link> : <Link href="/login">切换账号</Link>}
-          </aside>
+          <Alert className="max-w-[760px]">
+            <AlertTitle>当前账号未开通资料上传权限</AlertTitle>
+            <AlertDescription>
+              你仍可浏览、下载和提问已授权给你的部门资料；如需上传，请联系平台管理员或获授权的部门管理员开通。
+              {canAccessPermissions ? <Link href="/admin/permissions" className="ml-1 font-medium">前往权限配置</Link> : <Link href="/login" className="ml-1 font-medium">切换账号</Link>}
+            </AlertDescription>
+          </Alert>
         ) : null}
 
-        <p className="parse-guide">先把 PDF 传上来（默认私有），手动触发解析后即可提问，也可显式发布给本部门共享。</p>
+        <p className="text-sm text-ink-muted">先把 PDF 传上来（默认私有），手动触发解析后即可提问，也可显式发布给本部门共享。</p>
 
-        <section className={`upload-zone${dragging ? " dragging" : ""}${actor && !actor.canUpload ? " disabled-zone" : ""}`}
+        <section
+          className={cn("flex flex-wrap items-center gap-4 rounded-xl border border-dashed border-line-strong bg-card p-5 transition-colors",
+            dragging && "border-primary bg-primary-soft",
+            actor && !actor.canUpload && "opacity-70")}
           aria-labelledby="upload-title"
           onDragOver={(event) => { event.preventDefault(); if (!uploadDisabled) setDragging(true); }}
           onDragLeave={() => setDragging(false)}
           onDrop={(event) => {
             event.preventDefault(); setDragging(false);
-            if (event.dataTransfer.files.length > 1) { toast("请一次上传一份 PDF。", "error"); return; }
+            if (event.dataTransfer.files.length > 1) { toast.error("请一次上传一份 PDF。"); return; }
             select(event.dataTransfer.files[0]);
           }}>
-          <div className="upload-symbol" aria-hidden="true"><UploadIcon width={22} height={22} /></div>
-          <div className="upload-copy">
-            <h2 id="upload-title">上传 PDF</h2>
-            <p>{actor && !actor.canUpload ? "暂未开通上传权限，仅已配置人员可上传资料" : "拖拽文件到这里，或从电脑中选择"}</p>
-            <span>仅支持 PDF · 单个文件不超过 100 MB · 上传默认私有，发布后才对部门共享</span>
+          <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary" aria-hidden="true"><Upload /></span>
+          <div className="flex min-w-[220px] flex-1 flex-col gap-0.5">
+            <h2 id="upload-title" className="text-[15px] font-semibold">上传 PDF</h2>
+            <p className="text-sm text-ink-muted">{actor && !actor.canUpload ? "暂未开通上传权限，仅已配置人员可上传资料" : "拖拽文件到这里，或从电脑中选择"}</p>
+            <span className="text-xs text-subtle">仅支持 PDF · 单个文件不超过 100 MB · 上传默认私有，发布后才对部门共享</span>
           </div>
-          <input ref={input} id="pdf-input" className="file-input" type="file" accept=".pdf,application/pdf"
+          <input ref={input} id="pdf-input" className="sr-only" type="file" accept=".pdf,application/pdf"
             aria-label="选择 PDF 文件" disabled={uploadDisabled}
             onChange={(event) => { select(event.target.files?.[0]); event.target.value = ""; }} />
-          <button className="btn btn--primary" disabled={uploadDisabled} onClick={() => input.current?.click()}>
+          <Button disabled={uploadDisabled} onClick={() => input.current?.click()}>
             选择文件 <span aria-hidden="true">↗</span>
-          </button>
+          </Button>
         </section>
 
         {upload ? (
-          <div className="upload-progress" role="status">
-            <span>{upload.name} · {upload.percent === 100 ? "正在保存，请稍候" : `上传中 ${upload.percent}%`}</span>
-            <progress max={100} value={upload.percent} aria-label="上传进度" />
-            <button onClick={() => xhr.current?.abort()}>取消上传</button>
+          <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3" role="status">
+            <span className="text-sm text-ink-muted">{upload.name} · {upload.percent === 100 ? "正在保存，请稍候" : `上传中 ${upload.percent}%`}</span>
+            <Progress value={upload.percent} className="flex-1" />
+            <Button variant="ghost" size="sm" onClick={() => xhr.current?.abort()}>取消上传</Button>
           </div>
         ) : null}
 
-        <section className="document-list" aria-labelledby="list-title">
-          <div className="list-heading">
-            <div className="scope-heading">
-              <h2 id="list-title">资料列表 <span>{loaded ? items.length : "--"}</span></h2>
-              <div className="scope-tabs" role="tablist" aria-label="资料归属筛选">
+        <Card aria-labelledby="list-title">
+          <CardHeader className="flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-3">
+              <CardTitle id="list-title" className="text-base">资料列表 <span className="ml-1 text-sm font-normal text-ink-muted">{loaded ? items.length : "--"}</span></CardTitle>
+              <div className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5" role="tablist" aria-label="资料归属筛选">
                 {([["all", "全部可见"], ["mine", "我的资料"], ["department", "部门资料"]] as const).map(([key, label]) => (
-                  <button
+                  <Button
                     key={key}
                     type="button"
                     role="tab"
                     aria-selected={scope === key}
-                    className={`scope-tab${scope === key ? " active" : ""}`}
+                    variant="ghost"
+                    size="sm"
+                    className={cn("text-ink-muted hover:bg-transparent", scope === key && "bg-background text-ink shadow-sm hover:bg-background")}
                     onClick={() => { setScope(key); setPageIndex(1); }}
                   >
                     {label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
-            <div className="list-controls">
-              <input type="search" aria-label="搜索文件名" placeholder="搜索文件名" value={search} onChange={(event) => { setSearch(event.target.value); setPageIndex(1); }} />
-              <button className="text-button" onClick={() => void loadAll(scope)} disabled={checking || Boolean(upload)}>
+            <div className="flex items-center gap-2">
+              <Input type="search" className="w-[180px]" aria-label="搜索文件名" placeholder="搜索文件名" value={search} onChange={(event) => { setSearch(event.target.value); setPageIndex(1); }} />
+              <Button variant="ghost" size="sm" onClick={() => void loadAll(scope)} disabled={checking || Boolean(upload)}>
                 {checking ? "检查中…" : "重新检查"}
-              </button>
+              </Button>
             </div>
-          </div>
-
-          {loaded && shown.length ? (
-            <>
-              <div className="table-toolbar">
-                <span className="meta">共 <strong>{sorted.length}</strong> 份{search ? ` · 已筛选` : ""}，当前显示第 <strong>{rangeStart}–{rangeEnd}</strong> 条</span>
-                <span>按表头排序</span>
-              </div>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th aria-sort={sortKey === "filename" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>{sortButton("filename", "文件名")}</th>
-                      <th>共享范围</th>
-                      <th>类型</th>
-                      <th aria-sort={sortKey === "size" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>{sortButton("size", "大小")}</th>
-                      <th aria-sort={sortKey === "createdAt" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>{sortButton("createdAt", "上传时间")}</th>
-                      <th aria-sort={sortKey === "status" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>{sortButton("status", "资料状态")}</th>
-                      <th>解析</th>
-                      <th>操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+          </CardHeader>
+          <CardContent className="px-0">
+            {loaded && shown.length ? (
+              <>
+                <div className="flex items-center justify-between px-4 pb-2 text-xs text-ink-muted">
+                  <span>共 <strong className="text-ink">{sorted.length}</strong> 份{search ? " · 已筛选" : ""}，当前显示第 <strong className="text-ink">{rangeStart}–{rangeEnd}</strong> 条</span>
+                  <span>按表头排序</span>
+                </div>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="pl-4" aria-sort={sortKey === "filename" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>{sortButton("filename", "文件名")}</TableHead>
+                      <TableHead>共享范围</TableHead>
+                      <TableHead>类型</TableHead>
+                      <TableHead aria-sort={sortKey === "size" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>{sortButton("size", "大小")}</TableHead>
+                      <TableHead aria-sort={sortKey === "createdAt" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>{sortButton("createdAt", "上传时间")}</TableHead>
+                      <TableHead aria-sort={sortKey === "status" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>{sortButton("status", "资料状态")}</TableHead>
+                      <TableHead>解析</TableHead>
+                      <TableHead className="pr-4">操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {shown.map((item) => {
                       const manageable = Boolean(item.canManage);
+                      const hint = parseHint(item.parseStatus, item.parseError, item.parseTotal);
                       return (
-                        <tr key={item.id}>
-                          <td><span className="pdf-label">PDF</span><span className="filename">{item.filename}</span></td>
-                          <td>
-                            <span className={`status-badge ${item.shareScope === "department" ? "parse-active" : "parse-idle"}`}>
+                        <TableRow key={item.id}>
+                          <TableCell className="pl-4 align-top">
+                            <div className="flex items-center gap-2">
+                              <span className="rounded bg-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-danger">PDF</span>
+                              <span className="max-w-[280px] truncate font-medium" title={item.filename}>{item.filename}</span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="align-top">
+                            <Badge variant="secondary" className={cn(item.shareScope === "department" ? "bg-info-soft text-info" : "bg-surface-sunken text-ink-muted")}>
                               {item.shareScope === "department" ? `部门 · ${deptName(item.departmentId)}` : "私有"}
-                            </span>
-                            {item.externalAllowed && item.classification !== "restricted"
-                              ? <span className="parse-hint">已批准外发</span>
-                              : <span className="parse-hint">仅本地处理</span>}
-                          </td>
-                          <td>
+                            </Badge>
+                            <div className="mt-1 text-xs text-ink-muted">{item.externalAllowed && item.classification !== "restricted" ? "已批准外发" : "仅本地处理"}</div>
+                          </TableCell>
+                          <TableCell className="align-top">
                             {item.status !== "deleted" && manageable ? (
-                              <select className="type-select" value={item.documentType ?? ""} disabled={typeBusyId !== null || Boolean(upload)}
-                                aria-label={`设置「${item.filename}」的资料类型`} onChange={(event) => void changeType(item, event.target.value)}>
-                                <option value="" disabled>未分类</option>
-                                {DOCUMENT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
-                              </select>
-                            ) : <span className="status-badge parse-idle">{item.documentType ?? "未分类"}</span>}
-                          </td>
-                          <td>{formatSize(item.sizeBytes)}</td>
-                          <td>{new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })}</td>
-                          <td><span className={`status-badge status-${item.status}`}>{statusLabel(item.status, item.cleanupPending)}</span></td>
-                          <td>
+                              <Select items={typeItems} value={item.documentType ?? ""}
+                                disabled={typeBusyId !== null || Boolean(upload)}
+                                onValueChange={(value) => void changeType(item, value as string)}>
+                                <SelectTrigger size="sm" className="min-w-[130px]" aria-label={`设置「${item.filename}」的资料类型`}>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="" disabled>未分类</SelectItem>
+                                  {DOCUMENT_TYPES.map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}
+                                </SelectContent>
+                              </Select>
+                            ) : <Badge variant="secondary" className="bg-surface-sunken text-ink-muted">{item.documentType ?? "未分类"}</Badge>}
+                          </TableCell>
+                          <TableCell className="align-top text-ink-muted">{formatSize(item.sizeBytes)}</TableCell>
+                          <TableCell className="align-top text-ink-muted">{new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })}</TableCell>
+                          <TableCell className="align-top">
+                            <Badge variant="secondary" className={cn(item.status === "deleted" ? "bg-warning-soft text-warning" : "bg-success-soft text-success")}>
+                              {statusLabel(item.status, item.cleanupPending)}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="align-top">
                             {item.parseStatus === "running" || item.parseStatus === "queued" ? (
-                              <div className="parse-progress-cell">
-                                <span className={`status-badge ${parseTone(item.parseStatus)}`}>
+                              <div className="flex w-[160px] flex-col gap-1">
+                                <Badge variant="secondary" className={parseToneClass(item.parseStatus)}>
                                   {item.parseTotal > 0 ? `${parseLabel(item.parseStatus)} · ${item.parseProgress}/${item.parseTotal} 页` : parseLabel(item.parseStatus)}
-                                </span>
-                                {item.parseTotal > 0 ? (
-                                  <span className="parse-bar" aria-hidden="true">
-                                    <span style={{ width: `${Math.round(item.parseProgress / item.parseTotal * 100)}%` }} />
-                                  </span>
-                                ) : null}
+                                </Badge>
+                                {item.parseTotal > 0 ? <Progress value={Math.round(item.parseProgress / item.parseTotal * 100)} /> : null}
                               </div>
                             ) : (
                               <>
-                                <span className={`status-badge ${parseTone(item.parseStatus)}`}>{parseLabel(item.parseStatus)}</span>
-                                {parseHint(item.parseStatus, item.parseError, item.parseTotal)
-                                  ? <p className="parse-hint">{parseHint(item.parseStatus, item.parseError, item.parseTotal)}</p> : null}
+                                <Badge variant="secondary" className={parseToneClass(item.parseStatus)}>{parseLabel(item.parseStatus)}</Badge>
+                                {hint ? <p className="mt-1 max-w-[220px] text-xs text-ink-muted">{hint}</p> : null}
                               </>
                             )}
-                          </td>
-                          <td className="row-actions">
-                            {item.status !== "deleted" ? <a href={`/api/documents/${item.id}/file`}>下载</a> : null}
-                            {item.status !== "deleted" ? (
-                              <button className="preview-entry" onClick={() => setPreview({ document: item, page: 1 })}>解析与预览</button>
-                            ) : null}
-                            {item.status !== "deleted" && manageable ? (
-                              <details className="more-menu">
-                                <summary aria-label={`更多操作：${item.filename}`}>更多 <MoreIcon width={14} height={14} /></summary>
-                                <div className="more-menu-panel">
-                                  {canStartParse(item.parseStatus) ? (
-                                    <button disabled={parseBusyId !== null || Boolean(upload)}
-                                      onClick={(event) => { closeRowMenu(event.currentTarget); void startParse(item); }}>
-                                      {parseBusyId === item.id ? "提交中…" : "开始解析"}
-                                    </button>
-                                  ) : null}
-                                  {item.shareScope !== "department" ? (
-                                    <button disabled={busyShare || Boolean(upload)}
-                                      onClick={(event) => { closeRowMenu(event.currentTarget); openPublishDialog(item); }}>发布给部门</button>
-                                  ) : (
-                                    <button disabled={busyShare || Boolean(upload)}
-                                      onClick={(event) => { closeRowMenu(event.currentTarget); void revokeShare(item); }}>撤回共享</button>
-                                  )}
-                                  <button className="is-danger" disabled={Boolean(upload) || busyDelete}
-                                    onClick={(event) => { closeRowMenu(event.currentTarget); setDeleting(item); }}>
-                                    {item.cleanupPending ? "重试清理" : "删除"}
-                                  </button>
-                                </div>
-                              </details>
-                            ) : null}
-                          </td>
-                        </tr>
+                          </TableCell>
+                          <TableCell className="pr-4 align-top">
+                            <div className="flex items-center gap-1">
+                              {item.status !== "deleted" ? (
+                                <Button variant="ghost" size="sm" render={<a href={`/api/documents/${item.id}/file`} />}>
+                                  <Download />下载
+                                </Button>
+                              ) : null}
+                              {item.status !== "deleted" ? (
+                                <Button variant="ghost" size="sm" onClick={() => setPreview({ document: item, page: 1 })}>解析与预览</Button>
+                              ) : null}
+                              {item.status !== "deleted" && manageable ? (
+                                <DropdownMenuMore
+                                  filename={item.filename}
+                                  canParse={canStartParse(item.parseStatus)}
+                                  parseBusy={parseBusyId !== null || Boolean(upload)}
+                                  parseLabel={parseBusyId === item.id ? "提交中…" : "开始解析"}
+                                  onParse={() => void startParse(item)}
+                                  shared={item.shareScope === "department"}
+                                  shareBusy={busyShare || Boolean(upload)}
+                                  onPublish={() => openPublishDialog(item)}
+                                  onRevoke={() => void revokeShare(item)}
+                                  cleanupPending={item.cleanupPending}
+                                  deleteBusy={Boolean(upload) || busyDelete}
+                                  onDelete={() => setDeleting(item)}
+                                />
+                              ) : null}
+                            </div>
+                          </TableCell>
+                        </TableRow>
                       );
                     })}
-                  </tbody>
-                </table>
-              </div>
-              {totalPages > 1 ? (
-                <div className="pagination">
-                  <span>第 <strong>{safePage}</strong> / {totalPages} 页 · 每页 {PAGE_SIZE} 条</span>
-                  <div className="pagination-pages">
-                    <button className="btn btn--secondary btn--sm" disabled={safePage <= 1} onClick={() => setPageIndex(safePage - 1)}>上一页</button>
-                    <button className="btn btn--secondary btn--sm" disabled={safePage >= totalPages} onClick={() => setPageIndex(safePage + 1)}>下一页</button>
+                  </TableBody>
+                </Table>
+                {totalPages > 1 ? (
+                  <div className="flex items-center justify-between px-4 pt-3 text-xs text-ink-muted">
+                    <span>第 <strong className="text-ink">{safePage}</strong> / {totalPages} 页 · 每页 {PAGE_SIZE} 条</span>
+                    <div className="flex items-center gap-2">
+                      <Button variant="outline" size="sm" disabled={safePage <= 1} onClick={() => setPageIndex(safePage - 1)}>上一页</Button>
+                      <Button variant="outline" size="sm" disabled={safePage >= totalPages} onClick={() => setPageIndex(safePage + 1)}>下一页</Button>
+                    </div>
                   </div>
-                </div>
-              ) : null}
-            </>
-          ) : !loaded && checking ? (
-            <div className="skeleton-list" aria-hidden="true">
-              <div className="skeleton w-40" />
-              <div className="skeleton w-80" />
-              <div className="skeleton w-60" />
-              <div className="skeleton w-80" />
-            </div>
-          ) : (
-            <div className="empty-state">
-              <span className="empty-mark" aria-hidden="true"><InboxIcon /></span>
-              <h3>{!loaded ? "资料尚未加载" : search ? "没有匹配的资料" : "还没有资料"}</h3>
-              <p>
-                {!loaded
-                  ? (actor ? "连接本地保存服务后，你的资料会显示在这里。" : "请先登录企业身份，再查看你有权访问的资料。")
-                  : search
-                    ? "换个文件名试试。"
-                    : actor?.isPlatformAdmin && !actor.canUpload
-                      ? "平台管理员默认不查看部门业务正文，可前往「权限配置」分配上传权与部门管理员。"
-                      : "上传第一份 PDF，或等待部门管理员发布部门资料。"}
-              </p>
-            </div>
-          )}
-          <p className="list-caption">按表头可排序，分页展示；上传成功仅代表已保存；解析需手动触发，解析完成后即可提问。</p>
-        </section>
+                ) : null}
+              </>
+            ) : !loaded && checking ? (
+              <div className="flex flex-col gap-3 px-4 py-4" aria-hidden="true">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-5 w-80" />
+                <Skeleton className="h-5 w-60" />
+                <Skeleton className="h-5 w-80" />
+              </div>
+            ) : (
+              <Empty className="border-0">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon"><Inbox /></EmptyMedia>
+                  <EmptyTitle>{!loaded ? "资料尚未加载" : search ? "没有匹配的资料" : "还没有资料"}</EmptyTitle>
+                  <EmptyDescription>
+                    {!loaded
+                      ? (actor ? "连接本地保存服务后，你的资料会显示在这里。" : "请先登录企业身份，再查看你有权访问的资料。")
+                      : search
+                        ? "换个文件名试试。"
+                        : actor?.isPlatformAdmin && !actor.canUpload
+                          ? "平台管理员默认不查看部门业务正文，可前往「权限配置」分配上传权与部门管理员。"
+                          : "上传第一份 PDF，或等待部门管理员发布部门资料。"}
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            )}
+            <p className="px-4 pt-3 text-xs text-ink-muted">按表头可排序，分页展示；上传成功仅代表已保存；解析需手动触发，解析完成后即可提问。</p>
+          </CardContent>
+        </Card>
 
-        <section className="cross-qa" aria-labelledby="cross-qa-title">
-          <h2 id="cross-qa-title">跨资料库提问 <span>仅在当前身份有权查看且已解析的资料内取证</span></h2>
+        <section className="flex flex-col gap-3" aria-labelledby="cross-qa-title">
+          <h2 id="cross-qa-title" className="text-base font-semibold">跨资料库提问 <span className="text-xs font-normal text-ink-muted">仅在当前身份有权查看且已解析的资料内取证</span></h2>
           <QuestionPanel question={crossQuestion} onQuestionChange={setCrossQuestion} onJump={openCitation} />
         </section>
 
-        <details className="configuration" id="configuration">
-          <summary>本地保存需要哪些配置？</summary>
-          <p>需要专用 PostgreSQL 数据库、获准安装的 pg 驱动、仓库外文件目录，以及服务端文件加密密钥。详细步骤见项目 README。</p>
-          <p>服务不会自动建库或执行迁移。配置缺失时不保存文件，不调用外部 AI，也不会用示例资料代替真实结果。</p>
+        <details className="rounded-xl border border-border bg-card p-4" id="configuration">
+          <summary className="cursor-pointer text-sm font-medium">本地保存需要哪些配置？</summary>
+          <p className="mt-2 text-sm text-ink-muted">需要专用 PostgreSQL 数据库、获准安装的 pg 驱动、仓库外文件目录，以及服务端文件加密密钥。详细步骤见项目 README。</p>
+          <p className="mt-1 text-sm text-ink-muted">服务不会自动建库或执行迁移。配置缺失时不保存文件，不调用外部 AI，也不会用示例资料代替真实结果。</p>
         </details>
 
         {preview ? (
@@ -778,64 +823,117 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
           />
         ) : null}
 
-        <dialog ref={publishDialog} className="delete-dialog"
-          onCancel={(event) => { if (busyShare) event.preventDefault(); else setPublishing(null); }}
-          aria-labelledby="publish-title">
-          <p className="eyebrow">部门资料共享</p>
-          <h2 id="publish-title">发布给部门</h2>
-          <p className="delete-filename">{publishing?.filename}</p>
-          <div className="publish-fields">
-            <label>
-              目标部门
-              <select className="type-select" value={publishDept} onChange={(event) => setPublishDept(event.target.value)}>
-                {publishableDeptIds.map((deptId) => (
-                  <option key={deptId} value={deptId}>{deptName(deptId)}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              密级分类
-              <select className="type-select" value={publishClass}
-                onChange={(event) => {
-                  const next = event.target.value as DocumentClassification;
-                  setPublishClass(next);
-                  if (next === "restricted") setPublishExternal(false);
-                }}>
-                <option value="internal">内部（internal）</option>
-                <option value="confidential">保密（confidential）</option>
-                <option value="restricted">严格受限（restricted · 禁止外发）</option>
-              </select>
-            </label>
-            <label className="checkbox-row">
-              <input type="checkbox" checked={publishClass === "restricted" ? false : publishExternal}
-                disabled={publishClass === "restricted"}
-                onChange={(event) => setPublishExternal(event.target.checked)} />
-              允许发送到外部大模型（默认关闭，未批准时仅走本地回答）
-            </label>
-          </div>
-          <div className="dialog-actions">
-            <button disabled={busyShare} onClick={() => setPublishing(null)}>取消</button>
-            <button className="btn btn--primary" disabled={busyShare || !publishDept} onClick={() => void submitPublish()}>
-              {busyShare ? "发布中…" : "确认发布"}
-            </button>
-          </div>
-        </dialog>
+        <Dialog open={Boolean(publishing)} onOpenChange={(open) => { if (!open && !busyShare) setPublishing(null); }}>
+          <DialogContent>
+            <DialogHeader>
+              <p className="font-mono text-[11px] font-semibold tracking-[0.16em] text-primary uppercase">部门资料共享</p>
+              <DialogTitle>发布给部门</DialogTitle>
+            </DialogHeader>
+            <p className="truncate text-sm font-medium text-ink">{publishing?.filename}</p>
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="publish-dept">目标部门</Label>
+                <Select items={publishDeptItems} value={publishDept} onValueChange={(value) => setPublishDept(value as string)}>
+                  <SelectTrigger id="publish-dept" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {publishableDeptIds.map((deptId) => (
+                      <SelectItem key={deptId} value={deptId}>{deptName(deptId)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="publish-class">密级分类</Label>
+                <Select
+                  items={(Object.keys(CLASS_LABEL) as DocumentClassification[]).map((value) => ({ value, label: CLASS_LABEL[value] }))}
+                  value={publishClass}
+                  onValueChange={(value) => {
+                    const next = value as DocumentClassification;
+                    setPublishClass(next);
+                    if (next === "restricted") setPublishExternal(false);
+                  }}
+                >
+                  <SelectTrigger id="publish-class" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(CLASS_LABEL) as DocumentClassification[]).map((value) => (
+                      <SelectItem key={value} value={value}>{CLASS_LABEL[value]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Label htmlFor="publish-external" className={cn("items-start gap-2 font-normal", publishClass === "restricted" && "opacity-50")}>
+                <Checkbox id="publish-external" checked={publishClass === "restricted" ? false : publishExternal}
+                  disabled={publishClass === "restricted"}
+                  onCheckedChange={(checked) => setPublishExternal(Boolean(checked))} />
+                允许发送到外部大模型（默认关闭，未批准时仅走本地回答）
+              </Label>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" disabled={busyShare} onClick={() => setPublishing(null)}>取消</Button>
+              <Button disabled={busyShare || !publishDept} onClick={() => void submitPublish()}>{busyShare ? "发布中…" : "确认发布"}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-        <dialog ref={dialog} className="delete-dialog"
-          onCancel={(event) => { if (busyDelete) event.preventDefault(); else setDeleting(null); }}
-          aria-labelledby="delete-title">
-          <p className="eyebrow">资料管理</p>
-          <h2 id="delete-title">{deleting?.cleanupPending ? "重试文件清理？" : "删除这份资料？"}</h2>
-          <p className="delete-filename">{deleting?.filename}</p>
-          <p>删除后资料立即不可访问。文件清理失败时可以重试。</p>
-          <div className="dialog-actions">
-            <button disabled={busyDelete} onClick={() => setDeleting(null)}>取消</button>
-            <button className="btn btn--danger" disabled={busyDelete} onClick={() => void remove()}>
-              {busyDelete ? "处理中…" : "确认删除"}
-            </button>
-          </div>
-        </dialog>
+        <Dialog open={Boolean(deleting)} onOpenChange={(open) => { if (!open && !busyDelete) setDeleting(null); }}>
+          <DialogContent>
+            <DialogHeader>
+              <p className="font-mono text-[11px] font-semibold tracking-[0.16em] text-primary uppercase">资料管理</p>
+              <DialogTitle>{deleting?.cleanupPending ? "重试文件清理？" : "删除这份资料？"}</DialogTitle>
+            </DialogHeader>
+            <p className="truncate text-sm font-medium text-ink">{deleting?.filename}</p>
+            <p className="text-sm text-ink-muted">删除后资料立即不可访问。文件清理失败时可以重试。</p>
+            <DialogFooter>
+              <Button variant="outline" disabled={busyDelete} onClick={() => setDeleting(null)}>取消</Button>
+              <Button variant="destructive" disabled={busyDelete} onClick={() => void remove()}>{busyDelete ? "处理中…" : "确认删除"}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </main>
     </AppShell>
+  );
+}
+
+// 行内「更多」菜单：解析、发布/撤权、删除三类操作。
+function DropdownMenuMore({
+  filename, canParse, parseBusy, parseLabel: parseText, onParse,
+  shared, shareBusy, onPublish, onRevoke, cleanupPending, deleteBusy, onDelete,
+}: {
+  filename: string;
+  canParse: boolean;
+  parseBusy: boolean;
+  parseLabel: string;
+  onParse: () => void;
+  shared: boolean;
+  shareBusy: boolean;
+  onPublish: () => void;
+  onRevoke: () => void;
+  cleanupPending: boolean;
+  deleteBusy: boolean;
+  onDelete: () => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label={`更多操作：${filename}`} />}>
+        更多 <MoreHorizontal />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuGroup>
+          {canParse ? (
+            <DropdownMenuItem disabled={parseBusy} onClick={onParse}>
+              {parseBusy ? <Loader2 className="animate-spin" /> : null}{parseText}
+            </DropdownMenuItem>
+          ) : null}
+          {shared ? (
+            <DropdownMenuItem disabled={shareBusy} onClick={onRevoke}>撤回共享</DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem disabled={shareBusy} onClick={onPublish}>发布给部门</DropdownMenuItem>
+          )}
+          <DropdownMenuItem variant="destructive" disabled={deleteBusy} onClick={onDelete}>
+            {cleanupPending ? "重试清理" : "删除"}
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

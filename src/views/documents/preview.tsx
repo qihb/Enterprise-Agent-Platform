@@ -2,27 +2,34 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { Download, RefreshCw } from "lucide-react";
 import { completed, type PageView, type ParseJob } from "../../modules/parsing/types";
 import { parseLabel, parseErrorReason } from "../../modules/parsing/labels";
 import type { DocumentView } from "../../modules/documents/types";
 import { QuestionPanel, type Citation } from "./qa-panel";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Progress } from "@/components/ui/progress";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 
 const PdfCanvas = dynamic(() => import("./pdf-canvas").then((module) => module.PdfCanvas), {
-  ssr: false, loading: () => <p>正在加载 PDF 阅读组件…</p>,
+  ssr: false, loading: () => <p className="text-sm text-ink-muted">正在加载 PDF 阅读组件…</p>,
 });
 export function PageText({ page, loading }: { page: PageView | null; loading: boolean }) {
-  return <div className="page-text">
-    {loading ? <p className="preview-placeholder">正在读取正文…</p>
-      : page ? <><div className="page-text-meta">第 {page.pageNumber} 页 <span>{page.textLength} 字符 · 已解密</span></div>
+  return <div className="flex flex-col gap-2">
+    {loading ? <p className="text-sm text-ink-muted">正在读取正文…</p>
+      : page ? <><div className="text-xs text-ink-muted">第 {page.pageNumber} 页 <span>{page.textLength} 字符 · 已解密</span></div>
         {page.extractionStatus === "no_text"
-          ? <p className="preview-placeholder">本页未提取到文本。可能为空白页或图片文字，请对照原 PDF；本轮不含 OCR。</p>
-          : <pre>{page.text}</pre>}</>
-        : <p className="preview-placeholder">解析完成后，逐页正文将在这里显示。</p>}
+          ? <p className="text-sm text-ink-muted">本页未提取到文本。可能为空白页或图片文字，请对照原 PDF；本轮不含 OCR。</p>
+          : <pre className="rounded-lg border border-border bg-surface-muted p-3 text-sm whitespace-pre-wrap text-ink">{page.text}</pre>}</>
+        : <p className="text-sm text-ink-muted">解析完成后，逐页正文将在这里显示。</p>}
   </div>;
 }
 
 export function DocumentPreview({ document, onClose, initialPage = 1 }: { document: DocumentView; onClose: () => void; initialPage?: number }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const action = useRef<AbortController | null>(null);
   const [job, setJob] = useState<ParseJob | null>(null);
   const [known, setKnown] = useState(false);
@@ -40,7 +47,6 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
   const onPdfFailure = useCallback((error: string) => setPdfError(error), []);
 
   useEffect(() => {
-    dialog.current?.showModal();
     return () => action.current?.abort();
   }, []);
   useEffect(() => {
@@ -116,47 +122,77 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
   const shownPage = canRead && page?.pageNumber === pageNumber && page.jobId === jobId ? page : null;
   const working = job?.status === "queued" || job?.status === "running";
   const parseError = parseErrorReason(job?.errorCode ?? null, job?.totalPages ?? 0);
-  return <dialog className="preview-dialog" ref={dialog} onCancel={onClose} aria-labelledby="preview-title">
-    <header className="preview-header"><div><p className="eyebrow">DOCUMENT / READ</p>
-      <h2 id="preview-title">{document.filename}</h2></div>
-      <button className="preview-close" onClick={onClose} aria-label="关闭预览">关闭 ×</button></header>
-    <div className="preview-toolbar">
-      <span className={`parse-status${job?.status === "failed" ? " parse-error" : ""}`}>{known
-        ? working && job && job.totalPages > 0 ? `${parseLabel(job.status)} · ${job.progressPages}/${job.totalPages} 页` : parseLabel(job?.status ?? null)
-        : "检查解析状态…"}</span>
-      <div className="preview-actions">
-        {known && !job || job?.status === "failed" ? <button className="btn btn--primary" disabled={busy || unavailable} onClick={() => void start()}>{busy ? "提交中…" : job ? "重试解析" : "开始解析"}</button> : null}
-        <button className="text-button" onClick={() => { setPage(null); setLoading(canRead); setRevision((r) => r + 1); }}>重新检查</button>
-        <a href={`/api/documents/${document.id}/file`}>下载原 PDF</a>
+  return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <DialogContent showCloseButton={false}
+      className="flex max-h-[90vh] w-[min(1100px,calc(100vw-2rem))] max-w-none flex-col gap-4 overflow-y-auto p-6 sm:max-w-none">
+      <DialogHeader className="flex-row items-start justify-between gap-4">
+        <div>
+          <p className="font-mono text-[11px] font-semibold tracking-[0.16em] text-primary uppercase">Document / Read</p>
+          <DialogTitle className="mt-1 text-lg">{document.filename}</DialogTitle>
+        </div>
+        <Button variant="ghost" size="sm" onClick={onClose} aria-label="关闭预览">关闭 ×</Button>
+      </DialogHeader>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Badge variant={job?.status === "failed" ? "destructive" : "secondary"}>
+          {known
+            ? working && job && job.totalPages > 0 ? `${parseLabel(job.status)} · ${job.progressPages}/${job.totalPages} 页` : parseLabel(job?.status ?? null)
+            : "检查解析状态…"}
+        </Badge>
+        <div className="flex items-center gap-2">
+          {known && !job || job?.status === "failed" ? <Button size="sm" disabled={busy || unavailable} onClick={() => void start()}>{busy ? "提交中…" : job ? "重试解析" : "开始解析"}</Button> : null}
+          <Button variant="ghost" size="sm" onClick={() => { setPage(null); setLoading(canRead); setRevision((r) => r + 1); }}>
+            <RefreshCw />重新检查
+          </Button>
+          <Button variant="outline" size="sm" render={<a href={`/api/documents/${document.id}/file`} />}>
+            <Download />下载原 PDF
+          </Button>
+        </div>
       </div>
-    </div>
-    {working ? <>
-      <p className="preview-note" role="status">后台处理中，可关闭预览稍后查看。若一直等待，请运行 <code>corepack pnpm parse:worker</code>。</p>
-      {job && job.totalPages > 0 ? <div className="preview-progress">
-        <progress max={job.totalPages} value={job.progressPages} aria-label="解析进度" />
-        <span>{job.progressPages}/{job.totalPages} 页</span></div> : null}
-    </> : null}
-    {parseError ? <p className="preview-note warning">{parseError}</p> : null}
-    {job?.status === "partial" ? <p className="preview-note warning">部分页面没有可提取文字，请逐页核对；不代表其他页面的提取质量已验收。</p> : null}
-    {job?.status === "no_text" ? <p className="preview-note warning">整份资料未提取到文字，可能是扫描件（图片型 PDF）；本轮不含 OCR，暂无法用于提问。</p> : null}
-    {message ? <p className="preview-note warning" role="alert">{message}</p> : null}
-    <div className="preview-pagination"><span>PDF 页序号，不一定对应印刷页码</span><div>
-      <button disabled={pageNumber <= 1} onClick={() => turn(pageNumber - 1)}>上一页</button>
-      <strong>{pageNumber} / {total || "--"}</strong>
-      <button disabled={!total || pageNumber >= total} onClick={() => turn(pageNumber + 1)}>下一页</button></div></div>
-    <div className="preview-tabs" role="group" aria-label="预览内容">
-      <button aria-pressed={tab === "pdf"} onClick={() => setTab("pdf")}>原 PDF</button>
-      <button aria-pressed={tab === "text"} onClick={() => setTab("text")}>解析正文</button>
-    </div>
-    <div className={`preview-columns show-${tab}`}>
-      <section className="preview-original"><h3>原 PDF <span>保留原始版式</span></h3>
-        {unavailable ? <p className="preview-placeholder">资料暂不可访问，原 PDF 已隐藏。</p>
-          : pdfError ? <p className="preview-placeholder">{pdfError}</p>
-            : <PdfCanvas documentId={document.id} pageNumber={pageNumber} onPageCount={onPdfCount} onFailure={onPdfFailure} />}</section>
-      <section className="preview-extracted"><h3>解析正文 <span>数据库读取 · 纯文本</span></h3>
-        <PageText page={shownPage} loading={canRead && (loading || !shownPage) && !message} /></section>
-    </div>
-    {unavailable ? null : <QuestionPanel documentId={document.id} documentName={document.filename} onJump={goto} />}
-    <footer className="preview-footer">本地解析，不外发文件。正文保留基础换行，不保证复杂表格与阅读顺序还原；扫描件需另行 OCR。</footer>
-  </dialog>;
+
+      {working ? <>
+        <p className="text-sm text-ink-muted" role="status">后台处理中，可关闭预览稍后查看。若一直等待，请运行 <code className="rounded bg-surface-sunken px-1">corepack pnpm parse:worker</code>。</p>
+        {job && job.totalPages > 0 ? <div className="flex items-center gap-3">
+          <Progress value={job.progressPages} max={job.totalPages} className="flex-1" />
+          <span className="text-xs text-ink-muted">{job.progressPages}/{job.totalPages} 页</span></div> : null}
+      </> : null}
+      {parseError ? <Alert variant="destructive"><AlertDescription>{parseError}</AlertDescription></Alert> : null}
+      {job?.status === "partial" ? <Alert><AlertDescription>部分页面没有可提取文字，请逐页核对；不代表其他页面的提取质量已验收。</AlertDescription></Alert> : null}
+      {job?.status === "no_text" ? <Alert><AlertDescription>整份资料未提取到文字，可能是扫描件（图片型 PDF）；本轮不含 OCR，暂无法用于提问。</AlertDescription></Alert> : null}
+      {message ? <Alert variant="destructive"><AlertDescription>{message}</AlertDescription></Alert> : null}
+
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs text-ink-muted">PDF 页序号，不一定对应印刷页码</span>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" disabled={pageNumber <= 1} onClick={() => turn(pageNumber - 1)}>上一页</Button>
+          <strong className="min-w-[70px] text-center text-[13px]">{pageNumber} / {total || "--"}</strong>
+          <Button variant="outline" size="sm" disabled={!total || pageNumber >= total} onClick={() => turn(pageNumber + 1)}>下一页</Button>
+        </div>
+      </div>
+
+      <Tabs value={tab} onValueChange={(value) => setTab(value as "pdf" | "text")}>
+        <TabsList>
+          <TabsTrigger value="pdf">原 PDF</TabsTrigger>
+          <TabsTrigger value="text">解析正文</TabsTrigger>
+        </TabsList>
+        <TabsContent value="pdf" keepMounted>
+          <section className="flex flex-col gap-2 rounded-xl border border-border p-4">
+            <h3 className="flex items-baseline gap-2 text-[13px] font-semibold">原 PDF <span className="text-xs font-normal text-ink-muted">保留原始版式</span></h3>
+            {unavailable ? <p className="text-sm text-ink-muted">资料暂不可访问，原 PDF 已隐藏。</p>
+              : pdfError ? <p className="text-sm text-ink-muted">{pdfError}</p>
+                : <PdfCanvas documentId={document.id} pageNumber={pageNumber} onPageCount={onPdfCount} onFailure={onPdfFailure} />}
+          </section>
+        </TabsContent>
+        <TabsContent value="text">
+          <section className="flex flex-col gap-2 rounded-xl border border-border p-4">
+            <h3 className="flex items-baseline gap-2 text-[13px] font-semibold">解析正文 <span className="text-xs font-normal text-ink-muted">数据库读取 · 纯文本</span></h3>
+            <PageText page={shownPage} loading={canRead && (loading || !shownPage) && !message} />
+          </section>
+        </TabsContent>
+      </Tabs>
+
+      {unavailable ? null : <QuestionPanel documentId={document.id} documentName={document.filename} onJump={goto} />}
+      <p className={cn("text-xs text-subtle")}>本地解析，不外发文件。正文保留基础换行，不保证复杂表格与阅读顺序还原；扫描件需另行 OCR。</p>
+    </DialogContent>
+  </Dialog>;
 }

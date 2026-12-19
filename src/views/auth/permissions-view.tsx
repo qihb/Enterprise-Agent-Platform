@@ -3,10 +3,17 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import type { ManagedMemberView } from "../../modules/auth/service";
 import type { ActorContext, DepartmentNode } from "../../modules/auth/types";
 import { AppShell } from "../shell/app-shell";
-import { toast } from "../ui/toast";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 
 type PermissionsResponse = {
   actor?: ActorContext;
@@ -28,7 +35,7 @@ export function PermissionsView() {
   const applyPermissions = useCallback((ok: boolean, data: PermissionsResponse) => {
     if (!ok) {
       setErrorCode(data.error?.code ?? "permission_denied");
-      toast(data.error?.message ?? "无法读取权限配置。", "error");
+      toast.error(data.error?.message ?? "无法读取权限配置。");
       setMembers([]);
       return;
     }
@@ -45,7 +52,7 @@ export function PermissionsView() {
       const data = await response.json() as PermissionsResponse;
       applyPermissions(response.ok, data);
     } catch {
-      toast("无法连接本地服务，请检查服务是否运行。", "error");
+      toast.error("无法连接本地服务，请检查服务是否运行。");
     } finally {
       setLoading(false);
     }
@@ -58,7 +65,7 @@ export function PermissionsView() {
         const data = await response.json() as PermissionsResponse;
         if (!controller.signal.aborted) applyPermissions(response.ok, data);
       })
-      .catch(() => { if (!controller.signal.aborted) toast("无法连接本地服务，请检查服务是否运行。", "error"); })
+      .catch(() => { if (!controller.signal.aborted) toast.error("无法连接本地服务，请检查服务是否运行。"); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [applyPermissions]);
@@ -74,13 +81,13 @@ export function PermissionsView() {
       });
       const data = await response.json() as { error?: { message?: string } };
       if (!response.ok) {
-        toast(data.error?.message ?? "更新上传权限失败。", "error");
+        toast.error(data.error?.message ?? "更新上传权限失败。");
         return;
       }
       await load();
-      toast(`已${member.canUpload ? "关闭" : "开通"}「${member.displayName}」的资料上传权限。`, "success");
+      toast.success(`已${member.canUpload ? "关闭" : "开通"}「${member.displayName}」的资料上传权限。`);
     } catch {
-      toast("请求中断，请重试。", "error");
+      toast.error("请求中断，请重试。");
     } finally {
       setBusyKey(null);
     }
@@ -102,13 +109,13 @@ export function PermissionsView() {
       });
       const data = await response.json() as { error?: { message?: string } };
       if (!response.ok) {
-        toast(data.error?.message ?? "更新部门管理员配置失败。", "error");
+        toast.error(data.error?.message ?? "更新部门管理员配置失败。");
         return;
       }
       await load();
-      toast(`已更新「${member.displayName}」的部门管理员与下放上传权配置。`, "success");
+      toast.success(`已更新「${member.displayName}」的部门管理员与下放上传权配置。`);
     } catch {
-      toast("请求中断，请重试。", "error");
+      toast.error("请求中断，请重试。");
     } finally {
       setBusyKey(null);
     }
@@ -118,12 +125,13 @@ export function PermissionsView() {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
-      toast("已退出登录。", "success");
+      toast.success("已退出登录。");
       router.push("/login");
     }
   }
 
   const deptName = (id: string) => departments.find((d) => d.id === id)?.name ?? id;
+  const deptItems = departments.map((dept) => ({ value: dept.id, label: dept.name }));
   const userMeta = actor
     ? `${deptName(actor.primaryDepartmentId)}${actor.isPlatformAdmin ? " · 平台管理员" : actor.deptAdminScopes.length ? " · 部门管理员" : ""}`
     : "";
@@ -131,132 +139,150 @@ export function PermissionsView() {
   return (
     <AppShell active="permissions" breadcrumb="权限配置" user={actor ? { name: actor.displayName, meta: userMeta } : null}
       onLogout={() => void logout()}>
-      <main className="workspace document-workspace">
-        <section className="document-intro">
+      <main className="flex flex-col gap-6">
+        <header className="flex flex-wrap items-end justify-between gap-6">
           <div>
-            <p className="eyebrow">GOVERNANCE / UPLOAD &amp; ROLES</p>
-            <h1>权限配置<span className="title-dot">.</span></h1>
-            <p className="summary">
+            <p className="font-mono text-[11px] font-semibold tracking-[0.16em] text-primary uppercase">Governance / Upload &amp; Roles</p>
+            <h1 className="mt-2 text-2xl font-bold tracking-tight">权限配置<span className="text-primary">.</span></h1>
+            <p className="mt-1 max-w-[76ch] text-sm text-ink-muted">
               {actor?.isPlatformAdmin
                 ? "平台管理员视角：可统一配置全员上传权限、指定部门管理员，并决定是否向部门领导下放「分配下属上传权限」。"
                 : "部门领导视角：你已获下放授权，可在所辖部门（含子部门）范围内给下属开启或关闭上传权限。"}
             </p>
           </div>
-        </section>
+        </header>
 
         {errorCode === "unauthorized" ? (
-          <aside className="setup-note">
-            <strong>请先登录</strong>
-            <p>登录后可按你的平台职责管理上传权限。</p>
-            <Link href="/login">前往登录</Link>
-          </aside>
+          <Alert className="max-w-[720px]">
+            <AlertTitle>请先登录</AlertTitle>
+            <AlertDescription>
+              登录后可按你的平台职责管理上传权限。
+              <Link href="/login" className="ml-1 font-medium">前往登录</Link>
+            </AlertDescription>
+          </Alert>
         ) : null}
 
         {errorCode === "permission_denied" ? (
-          <aside className="setup-note">
-            <strong>当前身份无权限配置资格</strong>
-            <p>仅平台管理员，或已获平台管理员下放「可分配下属上传权限」的部门管理员可访问此页。</p>
-            <Link href="/">返回资料库</Link>
-          </aside>
+          <Alert className="max-w-[720px]">
+            <AlertTitle>当前身份无权限配置资格</AlertTitle>
+            <AlertDescription>
+              仅平台管理员，或已获平台管理员下放「可分配下属上传权限」的部门管理员可访问此页。
+              <Link href="/" className="ml-1 font-medium">返回资料库</Link>
+            </AlertDescription>
+          </Alert>
         ) : null}
 
         {!loading && !errorCode ? (
-          <section className="document-list">
-            <div className="list-heading">
-              <h2>{actor?.isPlatformAdmin ? "全员权限列表" : "本部门（含子部门）下属上传权限"} <span>{members.length} 人</span></h2>
-              <button className="text-button" onClick={() => void load()} disabled={busyKey !== null}>刷新</button>
-            </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>员工</th>
-                    <th>所属部门</th>
-                    <th>在职状态</th>
-                    <th>上传权限</th>
-                    {actor?.isPlatformAdmin ? <th>部门管理员与下放分配权</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
+          <Card>
+            <CardHeader className="flex-row items-center justify-between gap-3">
+              <CardTitle className="text-base">
+                {actor?.isPlatformAdmin ? "全员权限列表" : "本部门（含子部门）下属上传权限"}
+                <span className="ml-2 text-sm font-normal text-ink-muted">{members.length} 人</span>
+              </CardTitle>
+              <Button variant="ghost" size="sm" onClick={() => void load()} disabled={busyKey !== null}>刷新</Button>
+            </CardHeader>
+            <CardContent className="px-0">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="pl-4">员工</TableHead>
+                    <TableHead>所属部门</TableHead>
+                    <TableHead>在职状态</TableHead>
+                    <TableHead>上传权限</TableHead>
+                    {actor?.isPlatformAdmin ? <TableHead className="pr-4">部门管理员与下放分配权</TableHead> : null}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {members.map((member) => {
                     const selectedDept = draftDept[member.userKey] ?? member.primaryDepartmentId;
                     return (
-                      <tr key={member.userKey}>
-                        <td>
-                          <strong>{member.displayName}</strong>
-                          <div className="parse-hint">{member.externalUserId}{member.isPlatformAdmin ? " · 平台管理员" : ""}</div>
-                        </td>
-                        <td>{member.primaryDepartmentName}</td>
-                        <td>
-                          <span className={`status-badge ${member.status === "active" ? "parse-ok" : "parse-failed"}`}>
+                      <TableRow key={member.userKey}>
+                        <TableCell className="pl-4 align-top">
+                          <strong className="text-[13px]">{member.displayName}</strong>
+                          <div className="text-xs text-ink-muted">{member.externalUserId}{member.isPlatformAdmin ? " · 平台管理员" : ""}</div>
+                        </TableCell>
+                        <TableCell className="align-top">{member.primaryDepartmentName}</TableCell>
+                        <TableCell className="align-top">
+                          <Badge variant={member.status === "active" ? "secondary" : "destructive"}
+                            className={cn(member.status === "active" && "bg-success-soft text-success")}>
                             {member.status === "active" ? "在职" : "已停用"}
-                          </span>
-                        </td>
-                        <td>
-                          <button
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="align-top">
+                          <Button
                             type="button"
-                            className={`perm-toggle${member.canUpload ? " active" : ""}`}
+                            variant={member.canUpload ? "default" : "outline"}
+                            size="sm"
                             disabled={busyKey !== null || member.status !== "active"}
                             onClick={() => void toggleUpload(member)}
                           >
                             {member.canUpload ? "已开通 · 点击关闭" : "未开通 · 点击开通"}
-                          </button>
-                        </td>
+                          </Button>
+                        </TableCell>
                         {actor?.isPlatformAdmin ? (
-                          <td>
-                            {member.deptAdminScopes.length > 0 ? (
-                              <div className="dept-scope-list">
-                                {member.deptAdminScopes.map((scope) => (
-                                  <div key={scope.departmentId} className="dept-scope-item">
-                                    <span className="status-badge parse-active">管辖：{deptName(scope.departmentId)}</span>
-                                    <button
+                          <TableCell className="align-top">
+                            <div className="flex flex-col gap-2">
+                              {member.deptAdminScopes.length > 0 ? (
+                                member.deptAdminScopes.map((scope) => (
+                                  <div key={scope.departmentId} className="flex flex-wrap items-center gap-2">
+                                    <Badge variant="secondary" className="bg-primary-soft text-primary">管辖：{deptName(scope.departmentId)}</Badge>
+                                    <Button
                                       type="button"
-                                      className={`perm-toggle${scope.canDelegateUpload ? " active" : ""}`}
+                                      variant={scope.canDelegateUpload ? "default" : "outline"}
+                                      size="xs"
                                       disabled={busyKey !== null}
                                       onClick={() => void updateDeptAdmin(member, scope.departmentId, true, !scope.canDelegateUpload)}
                                     >
                                       {scope.canDelegateUpload ? "可分配下属上传 ✓" : "不可分配下属上传"}
-                                    </button>
-                                    <button
+                                    </Button>
+                                    <Button
                                       type="button"
-                                      className="text-button"
+                                      variant="ghost"
+                                      size="xs"
                                       disabled={busyKey !== null}
                                       onClick={() => void updateDeptAdmin(member, scope.departmentId, false, false)}
                                     >
                                       撤销管理员
-                                    </button>
+                                    </Button>
                                   </div>
-                                ))}
+                                ))
+                              ) : null}
+                              <div className="flex items-center gap-2">
+                                <Select
+                                  items={deptItems}
+                                  value={selectedDept}
+                                  disabled={busyKey !== null}
+                                  onValueChange={(value) => setDraftDept((prev) => ({ ...prev, [member.userKey]: value as string }))}
+                                >
+                                  <SelectTrigger size="sm" className="min-w-[150px]" aria-label={`为 ${member.displayName} 指定管辖部门`}>
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {departments.map((dept) => (
+                                      <SelectItem key={dept.id} value={dept.id}>{dept.name}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busyKey !== null || member.status !== "active"}
+                                  onClick={() => void updateDeptAdmin(member, selectedDept, true, false)}
+                                >
+                                  设为部门管理员
+                                </Button>
                               </div>
-                            ) : null}
-                            <div className="dept-assign-row">
-                              <select
-                                className="type-select"
-                                aria-label={`为 ${member.displayName} 指定管辖部门`}
-                                value={selectedDept}
-                                disabled={busyKey !== null}
-                                onChange={(event) => setDraftDept((prev) => ({ ...prev, [member.userKey]: event.target.value }))}
-                              >
-                                {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.name}</option>)}
-                              </select>
-                              <button
-                                type="button"
-                                className="text-button"
-                                disabled={busyKey !== null || member.status !== "active"}
-                                onClick={() => void updateDeptAdmin(member, selectedDept, true, false)}
-                              >
-                                设为部门管理员
-                              </button>
                             </div>
-                          </td>
+                          </TableCell>
                         ) : null}
-                      </tr>
+                      </TableRow>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
-          </section>
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
         ) : null}
       </main>
     </AppShell>
