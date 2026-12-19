@@ -130,7 +130,7 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
           <p className="font-mono text-[11px] font-semibold tracking-[0.16em] text-primary uppercase">Document / Read</p>
           <DialogTitle className="mt-1 text-lg">{document.filename}</DialogTitle>
         </div>
-        <Button variant="ghost" size="sm" onClick={onClose} aria-label="关闭预览">关闭 ×</Button>
+        <Button variant="outline" size="sm" onClick={onClose} aria-label="关闭预览">关闭 ×</Button>
       </DialogHeader>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -141,10 +141,10 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
         </Badge>
         <div className="flex items-center gap-2">
           {known && !job || job?.status === "failed" ? <Button size="sm" disabled={busy || unavailable} onClick={() => void start()}>{busy ? "提交中…" : job ? "重试解析" : "开始解析"}</Button> : null}
-          <Button variant="ghost" size="sm" onClick={() => { setPage(null); setLoading(canRead); setRevision((r) => r + 1); }}>
+          <Button variant="outline" size="sm" onClick={() => { setPage(null); setLoading(canRead); setRevision((r) => r + 1); }}>
             <RefreshCw />重新检查
           </Button>
-          <Button variant="outline" size="sm" render={<a href={`/api/documents/${document.id}/file`} />}>
+          <Button variant="outline" size="sm" nativeButton={false} render={<a href={`/api/documents/${document.id}/file`} />}>
             <Download />下载原 PDF
           </Button>
         </div>

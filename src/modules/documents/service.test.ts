@@ -36,6 +36,12 @@ async function setup() {
       item.documentType = documentType;
       return item;
     },
+    async setExternalAllowed(id: string, externalAllowed: boolean) {
+      const item = records.find((record) => record.id === id && record.status !== "deleted");
+      if (!item) return null;
+      item.externalAllowed = externalAllowed;
+      return item;
+    },
     async markDeleted(id: string) {
       const item = records.find((record) => record.id === id);
       if (!item) return null;
@@ -153,5 +159,18 @@ describe("资料功能（数据库替身，不算真实入库验证）", () => {
     await expect(service.setType(saved.document.id, "不存在的类型")).rejects.toMatchObject({ code: "invalid_type" });
     await expect(service.setType("not-a-uuid", "制度")).rejects.toMatchObject({ code: "not_found" });
     await expect(service.setType("00000000-0000-4000-8000-000000000000", "制度")).rejects.toMatchObject({ code: "not_found" });
+  });
+  it("独立外发开关：只切换外发许可、不改共享范围，非法取值与缺失资料都被拒绝", async () => {
+    const { service, records } = await setup();
+    const saved = await service.upload("简历.pdf", new Response(pdf).body);
+    await expect(service.setExternalAllowed(saved.document.id, true))
+      .resolves.toMatchObject({ document: { externalAllowed: true, shareScope: "private" } });
+    expect(records[0].shareScope).toBeUndefined();
+    await expect(service.setExternalAllowed(saved.document.id, false))
+      .resolves.toMatchObject({ document: { externalAllowed: false } });
+    await expect(service.setExternalAllowed(saved.document.id, "yes")).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(service.setExternalAllowed("not-a-uuid", true)).rejects.toMatchObject({ code: "not_found" });
+    await expect(service.setExternalAllowed("00000000-0000-4000-8000-000000000000", true))
+      .rejects.toMatchObject({ code: "not_found" });
   });
 });

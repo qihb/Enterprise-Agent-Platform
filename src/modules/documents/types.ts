@@ -51,6 +51,7 @@ export interface DocumentRepository {
   setDocumentType(id: string, documentType: string, actor?: DocumentAccessScope): Promise<DocumentRecord | null>;
   publish?(id: string, input: PublishDocumentInput, actor: DocumentAccessScope): Promise<DocumentRecord | null>;
   revoke?(id: string, actor: DocumentAccessScope): Promise<DocumentRecord | null>;
+  setExternalAllowed?(id: string, externalAllowed: boolean, actor: DocumentAccessScope): Promise<DocumentRecord | null>;
   markDeleted(id: string, actor?: DocumentAccessScope): Promise<DocumentRecord | null>;
   finishCleanup(id: string, actor?: DocumentAccessScope): Promise<void>;
 }

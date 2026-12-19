@@ -5,7 +5,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Download, Inbox, Loader2, MoreHorizontal, Upload } from "lucide-react";
+import { Download, Inbox, Info, Loader2, MoreHorizontal, Upload, X } from "lucide-react";
 import type { ActorContext, AuthProviderName, DepartmentNode, DirectoryUser } from "../../modules/auth/types";
 import type { DocumentClassification, DocumentListScope, DocumentStatus, DocumentView } from "../../modules/documents/types";
 import { DOCUMENT_TYPES } from "../../modules/documents/taxonomy";
@@ -14,11 +14,10 @@ import { parseLabel, parseErrorReason } from "../../modules/parsing/labels";
 import { MAX_PDF_BYTES } from "../../modules/documents/errors";
 import { QuestionPanel, type Citation } from "./qa-panel";
 import { AppShell } from "../shell/app-shell";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -102,6 +101,13 @@ function parseToneClass(status: ParseStatus | null) {
   return "bg-surface-sunken text-ink-muted";
 }
 
+// 外发开关的禁用原因：严格受限恒不可外发，未提取到正文的资料没有内容可外发。
+export function externalLockReason(item: Pick<DocumentView, "classification" | "parseStatus">): string | null {
+  if (item.classification === "restricted") return "严格受限的资料不允许外发。";
+  if (item.parseStatus === "failed" || item.parseStatus === "no_text") return "未提取到正文的资料无需外发。";
+  return null;
+}
+
 function compareDocuments(a: DocumentView, b: DocumentView, key: SortKey, dir: SortDir) {
   let result = 0;
   if (key === "filename") result = a.filename.localeCompare(b.filename, "zh-CN");
@@ -137,12 +143,12 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
   const [scope, setScope] = useState<DocumentListScope>("all");
   const [upload, setUpload] = useState<{ name: string; percent: number } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [uploadNoticeDismissed, setUploadNoticeDismissed] = useState(false);
   const [deleting, setDeleting] = useState<DocumentView | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
   const [publishing, setPublishing] = useState<DocumentView | null>(null);
   const [publishDept, setPublishDept] = useState("");
   const [publishClass, setPublishClass] = useState<DocumentClassification>("internal");
-  const [publishExternal, setPublishExternal] = useState(false);
   const [busyShare, setBusyShare] = useState(false);
   const [parseBusyId, setParseBusyId] = useState<string | null>(null);
   const [typeBusyId, setTypeBusyId] = useState<string | null>(null);
@@ -385,7 +391,6 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     ])];
     setPublishDept(item.departmentId || allowedDepts[0] || actor?.primaryDepartmentId || "");
     setPublishClass(item.classification ?? "internal");
-    setPublishExternal(Boolean(item.externalAllowed));
     setPublishing(item);
   }
 
@@ -399,7 +404,6 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
         body: JSON.stringify({
           departmentId: publishDept,
           classification: publishClass,
-          externalAllowed: publishClass === "restricted" ? false : publishExternal,
         }),
       });
       const data = await response.json() as ApiError;
@@ -425,6 +429,30 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
       toast.success(`已撤回「${item.filename}」的部门共享，其他成员即时不可见。`);
     } catch {
       toast.error("连接中断，请刷新列表确认撤权结果。");
+    } finally {
+      setBusyShare(false);
+    }
+  }
+
+  // 独立的外发开关：不改变共享范围，只切换该资料能否参与大模型归纳。
+  async function toggleExternal(item: DocumentView) {
+    if (busyShare) return;
+    setBusyShare(true);
+    const next = !item.externalAllowed;
+    try {
+      const response = await fetch(`/api/documents/${item.id}/external`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ externalAllowed: next }),
+      });
+      const data = await response.json() as ApiError;
+      if (!response.ok) { toast.error(data.error?.message ?? "外发设置未保存，请重试。"); return; }
+      await loadAll(scope);
+      toast.success(next
+        ? `已允许「${item.filename}」外发，问答可调用大模型归纳。`
+        : `已禁止「${item.filename}」外发，问答只用本地切片匹配。`);
+    } catch {
+      toast.error("连接中断，请刷新列表确认外发设置。");
     } finally {
       setBusyShare(false);
     }
@@ -583,13 +611,20 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
           </Alert>
         ) : null}
 
-        {actor && !actor.canUpload ? (
-          <Alert className="max-w-[760px]">
+        {actor && !actor.canUpload && !uploadNoticeDismissed ? (
+          <Alert className="border-info/30 bg-info-soft text-info">
+            <Info aria-hidden="true" />
             <AlertTitle>当前账号未开通资料上传权限</AlertTitle>
-            <AlertDescription>
+            <AlertDescription className="text-info/80">
               你仍可浏览、下载和提问已授权给你的部门资料；如需上传，请联系平台管理员或获授权的部门管理员开通。
               {canAccessPermissions ? <Link href="/admin/permissions" className="ml-1 font-medium">前往权限配置</Link> : <Link href="/login" className="ml-1 font-medium">切换账号</Link>}
             </AlertDescription>
+            <AlertAction>
+              <Button variant="ghost" size="icon-sm" className="text-info hover:bg-info/10 hover:text-info"
+                aria-label="关闭提示" onClick={() => setUploadNoticeDismissed(true)}>
+                <X />
+              </Button>
+            </AlertAction>
           </Alert>
         ) : null}
 
@@ -625,7 +660,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
           <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3" role="status">
             <span className="text-sm text-ink-muted">{upload.name} · {upload.percent === 100 ? "正在保存，请稍候" : `上传中 ${upload.percent}%`}</span>
             <Progress value={upload.percent} className="flex-1" />
-            <Button variant="ghost" size="sm" onClick={() => xhr.current?.abort()}>取消上传</Button>
+            <Button variant="outline" size="sm" onClick={() => xhr.current?.abort()}>取消上传</Button>
           </div>
         ) : null}
 
@@ -652,7 +687,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
             </div>
             <div className="flex items-center gap-2">
               <Input type="search" className="w-[180px]" aria-label="搜索文件名" placeholder="搜索文件名" value={search} onChange={(event) => { setSearch(event.target.value); setPageIndex(1); }} />
-              <Button variant="ghost" size="sm" onClick={() => void loadAll(scope)} disabled={checking || Boolean(upload)}>
+              <Button variant="outline" size="sm" onClick={() => void loadAll(scope)} disabled={checking || Boolean(upload)}>
                 {checking ? "检查中…" : "重新检查"}
               </Button>
             </div>
@@ -735,12 +770,12 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
                           <TableCell className="pr-4 align-top">
                             <div className="flex items-center gap-1">
                               {item.status !== "deleted" ? (
-                                <Button variant="ghost" size="sm" render={<a href={`/api/documents/${item.id}/file`} />}>
+                                <Button variant="outline" size="sm" nativeButton={false} render={<a href={`/api/documents/${item.id}/file`} />}>
                                   <Download />下载
                                 </Button>
                               ) : null}
                               {item.status !== "deleted" ? (
-                                <Button variant="ghost" size="sm" onClick={() => setPreview({ document: item, page: 1 })}>解析与预览</Button>
+                                <Button variant="outline" size="sm" onClick={() => setPreview({ document: item, page: 1 })}>解析与预览</Button>
                               ) : null}
                               {item.status !== "deleted" && manageable ? (
                                 <DropdownMenuMore
@@ -753,6 +788,10 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
                                   shareBusy={busyShare || Boolean(upload)}
                                   onPublish={() => openPublishDialog(item)}
                                   onRevoke={() => void revokeShare(item)}
+                                  externalAllowed={Boolean(item.externalAllowed)}
+                                  externalBusy={busyShare || Boolean(upload)}
+                                  externalLocked={externalLockReason(item)}
+                                  onToggleExternal={() => void toggleExternal(item)}
                                   cleanupPending={item.cleanupPending}
                                   deleteBusy={Boolean(upload) || busyDelete}
                                   onDelete={() => setDeleting(item)}
@@ -861,12 +900,6 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
                   </SelectContent>
                 </Select>
               </div>
-              <Label htmlFor="publish-external" className={cn("items-start gap-2 font-normal", publishClass === "restricted" && "opacity-50")}>
-                <Checkbox id="publish-external" checked={publishClass === "restricted" ? false : publishExternal}
-                  disabled={publishClass === "restricted"}
-                  onCheckedChange={(checked) => setPublishExternal(Boolean(checked))} />
-                允许发送到外部大模型（默认关闭，未批准时仅走本地回答）
-              </Label>
             </div>
             <DialogFooter>
               <Button variant="outline" disabled={busyShare} onClick={() => setPublishing(null)}>取消</Button>
@@ -894,10 +927,12 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
   );
 }
 
-// 行内「更多」菜单：解析、发布/撤权、删除三类操作。
+// 行内「更多」菜单：解析、发布/撤权、外发开关、删除四类操作。
 function DropdownMenuMore({
   filename, canParse, parseBusy, parseLabel: parseText, onParse,
-  shared, shareBusy, onPublish, onRevoke, cleanupPending, deleteBusy, onDelete,
+  shared, shareBusy, onPublish, onRevoke,
+  externalAllowed, externalBusy, externalLocked, onToggleExternal,
+  cleanupPending, deleteBusy, onDelete,
 }: {
   filename: string;
   canParse: boolean;
@@ -908,6 +943,10 @@ function DropdownMenuMore({
   shareBusy: boolean;
   onPublish: () => void;
   onRevoke: () => void;
+  externalAllowed: boolean;
+  externalBusy: boolean;
+  externalLocked: string | null;
+  onToggleExternal: () => void;
   cleanupPending: boolean;
   deleteBusy: boolean;
   onDelete: () => void;
@@ -929,6 +968,10 @@ function DropdownMenuMore({
           ) : (
             <DropdownMenuItem disabled={shareBusy} onClick={onPublish}>发布给部门</DropdownMenuItem>
           )}
+          <DropdownMenuItem disabled={externalBusy || externalLocked !== null} title={externalLocked ?? undefined}
+            onClick={onToggleExternal}>
+            {externalAllowed ? "禁止外发到外部大模型" : "允许外发到外部大模型"}
+          </DropdownMenuItem>
           <DropdownMenuItem variant="destructive" disabled={deleteBusy} onClick={onDelete}>
             {cleanupPending ? "重试清理" : "删除"}
           </DropdownMenuItem>

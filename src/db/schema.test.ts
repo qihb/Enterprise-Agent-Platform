@@ -54,6 +54,13 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!auth.rows[0].table) {
       await client.query(await readFile(new URL("./migrations/011_identity_and_authz.sql", import.meta.url), "utf8"));
     }
+    const externalAudit = await client.query<{ present: boolean }>(
+      `SELECT (pg_get_constraintdef(oid) LIKE '%document.external_updated%') AS present
+        FROM pg_constraint WHERE conname = 'audit_events_event_type_check'
+          AND conrelid = 'eap.audit_events'::regclass`);
+    if (externalAudit.rows[0] && !externalAudit.rows[0].present) {
+      await client.query(await readFile(new URL("./migrations/012_audit_external_updated.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -131,6 +138,12 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     await expect(client.query(
       "INSERT INTO eap.audit_events (id,event_type,actor_id,document_id) VALUES ($1,'document.shared','local-demo',$2)",
       [randomUUID(), id])).rejects.toMatchObject({ code: "23514" });
+  });
+  it("外发开关变更事件可重复记录，且必须关联文档", async () => {
+    const insert = "INSERT INTO eap.audit_events (id,event_type,actor_id,document_id,metrics) VALUES ($1,'document.external_updated','local-demo',$2,$3)";
+    await client.query(insert, [randomUUID(), id, JSON.stringify({ externalAllowed: true })]);
+    await client.query(insert, [randomUUID(), id, JSON.stringify({ externalAllowed: false })]);
+    await expect(client.query(insert, [randomUUID(), null, null])).rejects.toMatchObject({ code: "23514" });
   });
   it("应用角色只能改生命周期字段，不能改正文定位或审计", async () => {
     const { rows } = await client.query(`SELECT

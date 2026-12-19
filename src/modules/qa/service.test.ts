@@ -162,4 +162,44 @@ describe("问答服务（统一入口）", () => {
     expect(ok).toMatchObject({ level: "l1", found: true });
     expect(ok.externalBlocked).toBeUndefined();
   });
+
+  it("混合场景：获准资料照常归纳，未获准资料的片段只留本地并给清单打标记", async () => {
+    const { QaService } = await import(modulePath);
+    const approvedId = randomUUID();
+    const blockedId = randomUUID();
+    const hitOf = (id: string, filename: string, text: string) => ({
+      documentId: id, jobId, pageNumber: 1, chunkIndex: 0, filename,
+      textCipher: crypto.encrypt(text, { documentId: id, jobId, pageNumber: 1, chunkIndex: 0 }),
+    });
+    const recordExternalBlocked = vi.fn(async () => undefined);
+    const store = sink({
+      keywordHits: vi.fn(async () => [
+        { ...hitOf(approvedId, "公开手册.pdf", "公开正文：报销上限 5000 元"), similarity: 0.9 },
+        { ...hitOf(blockedId, "内部机密.pdf", "机密正文：不得外发"), similarity: 0.8 },
+      ]),
+      vectorHits: vi.fn(async () => []),
+      recordExternalBlocked,
+    });
+    const model = { model: "m", complete: vi.fn(async () => "根据资料 [1]，上限 5000 元。") };
+    const approved = { ...view("公开手册.pdf"), id: approvedId, classification: "internal" as const, externalAllowed: true };
+    const blocked = { ...view("内部机密.pdf"), id: blockedId, classification: "internal" as const, externalAllowed: false };
+
+    const result = await new QaService(store, crypto, embedder(), model, async () => [approved, blocked])
+      .ask({ question: "报销上限多少" });
+
+    // 存在获准资料 → 正常启用模型归纳，不再一票否决
+    expect(model.complete).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ level: "l1", found: true });
+    // 未获准资料的正文绝不进入模型提示；其元数据带标记进入清单
+    const [messages] = (model.complete as ReturnType<typeof vi.fn>).mock.calls[0] as [{ content: string }[]];
+    expect(messages[1].content).toContain("公开正文：报销上限 5000 元");
+    expect(messages[1].content).not.toContain("机密正文：不得外发");
+    expect(messages[1].content).toContain("内部机密.pdf · 解析完成（2/2 页） · 未获准外发（仅元数据可见）");
+    // 命中的未获准片段只在本地透出，混合模式不显示整段横幅
+    expect(result.citations.map((citation: { filename: string }) => citation.filename)).toEqual(["公开手册.pdf"]);
+    expect(result.localCitations.map((citation: { filename: string }) => citation.filename)).toEqual(["内部机密.pdf"]);
+    expect(result.externalBlocked).toBeUndefined();
+    // 确有内容留在本地 → 记一次拦截审计
+    expect(recordExternalBlocked).toHaveBeenCalledTimes(1);
+  });
 });

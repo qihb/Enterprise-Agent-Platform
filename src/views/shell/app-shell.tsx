@@ -11,8 +11,6 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
@@ -93,25 +91,14 @@ export function AppShell({ active, breadcrumb, user, showPermissions = true, top
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-[180px]">
                   <DropdownMenuGroup>
-                    <DropdownMenuLabel>
-                      <span className="flex flex-col">
-                        <strong className="text-[13px] text-ink">{user.name}</strong>
-                        <span className="text-[11px] font-normal text-ink-muted">{user.meta}</span>
-                      </span>
-                    </DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem render={<Link href="/login" />}>账号管理</DropdownMenuItem>
                     {onLogout ? (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="destructive" onClick={onLogout}><LogOut />退出登录</DropdownMenuItem>
-                      </>
+                      <DropdownMenuItem variant="destructive" onClick={onLogout}><LogOut />退出登录</DropdownMenuItem>
                     ) : null}
                   </DropdownMenuGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
-              <Button size="sm" render={<Link href="/login" />}>登录</Button>
+              <Button size="sm" nativeButton={false} render={<Link href="/login" />}>登录</Button>
             )}
           </div>
         </header>

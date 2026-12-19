@@ -51,7 +51,7 @@ export class QaService {
     }
   }
 
-  // 统一入口：校验 → 确认可见性 → 外发合规判定 → 交给编排层「取数 + 一次归纳」→ 写审计。
+  // 统一入口：校验 → 确认可见性 → 逐份外发判定 → 交给编排层「取数 + 一次归纳」→ 写审计。
   async ask(input: AskInput): Promise<AgentResult> {
     const question = input.question.trim();
     if (!question || [...question].length > QUESTION_MAX_CHARS) throw new DocumentError("invalid_query");
@@ -60,14 +60,18 @@ export class QaService {
       throw new DocumentError("not_found");
     }
 
-    // 实时读取可见资料并核验外发许可：范围内只要存在未批准外发或受限资料（解析失败 / 无正文的资料除外），
-    // 就绝不把问题/元数据/片段送给外部模型。
+    // 逐份判定外发：一份不能外发不再拖累整次问答。
+    // 解析失败 / 未提取到正文的资料本就没有正文可外发，不计入拦截；
+    // 其余资料按「外发许可 + 密级」逐份放行——获准资料的正文照常交给模型归纳，
+    // 未获准资料的正文一律留在本地，只把元数据（文件名 / 页数 / 解析状态）随清单外发并打标记。
     const visibleDocs = await this.listDocuments();
     const scopedDocs = documentId === null ? visibleDocs : visibleDocs.filter((doc) => doc.id === documentId);
-    const blockedByPolicy = scopedDocs.some((doc) => !NO_EXTERNAL_CONTENT.has(doc.parseStatus) && !isExternalApproved(doc));
-    const allowExternal = !blockedByPolicy;
+    const restrictedDocumentIds = new Set(
+      scopedDocs.filter((doc) => !NO_EXTERNAL_CONTENT.has(doc.parseStatus) && !isExternalApproved(doc)).map((doc) => doc.id),
+    );
+    // 范围内只要有至少一份获准资料（或范围内根本没有资料），即可启用模型与外部嵌入。
+    const allowExternal = scopedDocs.length === 0 || restrictedDocumentIds.size < scopedDocs.length;
     const effectiveLlm = allowExternal ? this.llm : null;
-    const externalBlocked = blockedByPolicy && (Boolean(this.llm) || Boolean(this.options.externalEmbedding));
 
     const history = input.history ?? [];
     const scope = documentId ?? undefined;
@@ -75,19 +79,27 @@ export class QaService {
       const embedding = await this.queryEmbedding(query, allowExternal);
       return retrieve(this.sink, this.crypto, { query, embedding, documentId: scoped });
     };
+    // 初始召回仍覆盖整个会话范围，再按资料拆分：获准资料的片段可外发，未获准资料的片段只留本地。
+    const recalled = await retrieveScoped(question, scope);
+    const externalChunks = recalled.filter((chunk) => !restrictedDocumentIds.has(chunk.documentId));
+    const localChunks = recalled.filter((chunk) => restrictedDocumentIds.has(chunk.documentId));
+
     const result = await orchestrate(
-      { question, documentId, history },
+      { question, documentId, history, localChunks, restrictedDocumentIds },
       {
         listDocuments: async () => visibleDocs,
-        retrieve: (query) => retrieveScoped(query, scope),
-        // 按需取数：可按文件名把范围收窄到某一份资料，未给出则沿用会话范围。
+        // 交给模型的片段仅限可外发的部分；本地片段由编排层单独透出，不进模型上下文。
+        retrieve: async () => externalChunks,
+        // 按需取数：可按文件名把范围收窄到某一份资料，未给出则沿用会话范围；结果只保留可外发片段。
         search: async ({ query, filename }) => {
           const target = filename ? resolveDocument(visibleDocs, filename) : null;
           if (filename && !target) return [];
-          return retrieveScoped(query, target?.id ?? scope);
+          const chunks = await retrieveScoped(query, target?.id ?? scope);
+          return chunks.filter((chunk) => !restrictedDocumentIds.has(chunk.documentId));
         },
-        // 读某一页：取该页全部分块并解密拼接，找不到可读正文时返回 null。
+        // 读某一页：未获准外发的资料一律拒绝按页取正文，避免其正文经工具通道外发。
         read: async ({ documentId: id, pageNumber }) => {
+          if (restrictedDocumentIds.has(id)) return null;
           const hits = await this.sink.pageHits({ documentId: id, pageNumber });
           const texts = hits.flatMap((hit) => {
             try {
@@ -101,9 +113,12 @@ export class QaService {
         llm: effectiveLlm,
       },
     );
-    if (externalBlocked) {
-      await this.sink.recordExternalBlocked?.(documentId, "unapproved_or_restricted_document");
-    }
+    const hasExternal = Boolean(this.llm) || Boolean(this.options.externalEmbedding);
+    const keptLocal = localChunks.length > 0;
+    // 确有未获准资料的正文被留在本地时记一次拦截审计；
+    // 整次都没调用模型（范围内没有获准资料）时才在结果上标注，用于前端整段提示横幅。
+    if (hasExternal && keptLocal) await this.sink.recordExternalBlocked?.(documentId, "unapproved_or_restricted_document");
+    const externalBlocked = hasExternal && keptLocal && effectiveLlm === null;
     await this.sink.recordQuery(documentId, result.source ?? ASK_SOURCE, result.stats ?? null);
     return externalBlocked ? { ...result, externalBlocked: true } : result;
   }

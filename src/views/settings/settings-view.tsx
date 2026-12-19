@@ -120,7 +120,7 @@ export function SettingsView() {
                 测试组织模拟
                 <span className="ml-2 text-sm font-normal text-ink-muted">{mockUsers.length} 个账号</span>
               </CardTitle>
-              <Button variant="ghost" size="sm" disabled={busy}
+              <Button variant="outline" size="sm" disabled={busy}
                 onClick={() => void updateOrg({ reset: true }, "已恢复默认测试组织结构。")}>
                 恢复默认组织
               </Button>
@@ -160,7 +160,7 @@ export function SettingsView() {
                           ))}
                         </SelectContent>
                       </Select>
-                      <Button variant="ghost" size="sm" disabled={busy}
+                      <Button variant="outline" size="sm" disabled={busy}
                         onClick={() => void updateOrg(
                           { userKey: user.userKey, status: user.status === "active" ? "inactive" : "active" },
                           user.status === "active"

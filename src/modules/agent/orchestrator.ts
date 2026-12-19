@@ -8,7 +8,15 @@ import type { AgentResult, Reason, Turn } from "./types";
 // 编排层的来源标识：统一入口不再区分「能力」，对外只报一个来源。
 export const ASK_SOURCE = "agent.ask";
 
-export type OrchestratorInput = { question: string; documentId: string | null; history: readonly Turn[] };
+export type OrchestratorInput = {
+  question: string;
+  documentId: string | null;
+  history: readonly Turn[];
+  // 未获准外发资料的命中片段：只随结果透出，不进模型上下文/提示。
+  localChunks?: readonly RetrievedChunk[];
+  // 未获准外发资料的编号集合：用于在清单里对其元数据打标记。
+  restrictedDocumentIds?: ReadonlySet<string>;
+};
 
 export type OrchestratorDeps = {
   listDocuments: () => Promise<DocumentView[]>;
@@ -27,7 +35,10 @@ export async function orchestrate(input: OrchestratorInput, deps: OrchestratorDe
   const chunks = await deps.retrieve(input.question);
   // 单文档问答时，工具也只能看见该份资料，避免越出会话范围。
   const tools = createTools({ listDocuments: async () => documents, search: deps.search, read: deps.read });
-  const base = { question: input.question, documents, chunks, history: input.history };
+  const base = {
+    question: input.question, documents, chunks, history: input.history,
+    localChunks: input.localChunks ?? [], restrictedDocumentIds: input.restrictedDocumentIds,
+  };
 
   // 无模型（降级）时不开放取数：直接给「清单 + 片段」，不暴露工具协议。
   const extra: string[] = [];

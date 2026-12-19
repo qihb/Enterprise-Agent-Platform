@@ -98,6 +98,16 @@ export class DocumentService {
     return { document: documentView(record, this.access) };
   }
 
+  // 独立的「批准/禁止外发」开关：只切换 external_allowed，不改变共享范围。
+  async setExternalAllowed(id: string, externalAllowed: unknown) {
+    if (!UUID.test(id)) throw new DocumentError("not_found");
+    if (typeof externalAllowed !== "boolean") throw new DocumentError("invalid_request");
+    if (!this.repository.setExternalAllowed) throw new DocumentError("not_configured");
+    const record = await this.repository.setExternalAllowed(id, externalAllowed, this.access);
+    if (!record) throw new DocumentError("not_found");
+    return { document: documentView(record, this.access) };
+  }
+
   async file(id: string) {
     if (!UUID.test(id)) throw new DocumentError("not_found");
     const record = await this.repository.find(id, this.access);

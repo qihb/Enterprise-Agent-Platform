@@ -49,6 +49,14 @@ describe("资料页面状态", () => {
     expect(html).toContain("跨资料库提问");
     expect(html).toContain("本地保存尚未配置");
   });
+  it("外发开关对严格受限与未提取正文的资料给出禁用原因，其余可切换", async () => {
+    const { externalLockReason } = await import(modulePath);
+    expect(externalLockReason({ classification: "restricted", parseStatus: "succeeded" })).toContain("严格受限");
+    expect(externalLockReason({ classification: "internal", parseStatus: "failed" })).toContain("未提取到正文");
+    expect(externalLockReason({ classification: "internal", parseStatus: "no_text" })).toContain("未提取到正文");
+    expect(externalLockReason({ classification: "internal", parseStatus: "succeeded" })).toBeNull();
+    expect(externalLockReason({ classification: "confidential", parseStatus: null })).toBeNull();
+  });
 });
 describe("跨库问答请求", () => {
   it("按范围组装 URL：单份资料带 id，跨资料库走总入口", async () => {

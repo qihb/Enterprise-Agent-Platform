@@ -29,6 +29,8 @@ export type Answer = {
   found: boolean;
   answer: string | null;
   citations: Citation[];
+  // 未获准外发资料的命中片段：仅本地展示，不随答案外发。
+  localCitations?: Citation[];
   reason?: Reason;
   source?: string;
   externalBlocked?: boolean;
@@ -74,6 +76,7 @@ export async function askQuestion(options: { question: string; documentId?: stri
 
 export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: (citation: Citation) => void; label?: string }) {
   const showFiles = showsReferencedFiles(answer.citations);
+  const local = answer.localCitations ?? [];
   const source = answer.source ? SOURCE_LABEL[answer.source] ?? answer.source : null;
   return <div className="flex flex-col gap-3">
     {source ? <p className="font-mono text-[11px] tracking-[0.08em] text-ink-muted uppercase">来源 · {source}</p> : null}
@@ -96,6 +99,20 @@ export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: 
         </Button>
       </li>;
     })}</ul> : null}
+    {local.length ? <div className="flex flex-col gap-2 rounded-lg border border-dashed border-line-strong bg-surface-muted p-3">
+      <p className="text-xs text-ink-muted">因权限未外发，以下片段仅本地展示（未发送到外部模型）：</p>
+      <ul className="flex flex-col gap-3">{local.map((citation) => {
+        const page = citation.pageNumber;
+        return <li key={`local-${citation.documentId}-${page}-${citation.chunkIndex}`} className="flex flex-col gap-1">
+          <p className="text-sm whitespace-pre-wrap text-ink">{citation.snippet}</p>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-ink-muted">{citation.filename} · 第 {page} 页</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => onJump(citation)}
+              aria-label={`打开 ${citation.filename} 第 ${page} 页`}>打开资料</Button>
+          </div>
+        </li>;
+      })}</ul>
+    </div> : null}
   </div>;
 }
 

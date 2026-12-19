@@ -114,4 +114,22 @@ describe("问答入口与引用", () => {
     expect(showsReferencedFiles([citation, { ...citation, pageNumber: 5 }])).toBe(false);
     expect(showsReferencedFiles([citation, { ...citation, documentId: "doc-b" }])).toBe(true);
   });
+  it("未获准外发的命中片段以本地小节展示并可打开资料", async () => {
+    const { AnswerView } = await import(qaPath);
+    const html = renderToStaticMarkup(createElement(AnswerView, {
+      onJump: () => {}, answer: { level: "l1", found: true, answer: "见 [1]。", citations: [citation],
+        localCitations: [{ ...citation, documentId: "doc-secret", filename: "内部机密.pdf", pageNumber: 9, snippet: "机密片段正文" }] },
+    }));
+    expect(html).toContain("因权限未外发，以下片段仅本地展示");
+    expect(html).toContain("机密片段正文");
+    expect(html).toContain("内部机密.pdf · 第 9 页");
+    expect(html).toContain("打开资料");
+  });
+  it("没有未获准片段时不显示本地小节", async () => {
+    const { AnswerView } = await import(qaPath);
+    const html = renderToStaticMarkup(createElement(AnswerView, {
+      onJump: () => {}, answer: { level: "l0", found: true, answer: "共 4 份资料", citations: [], source: "agent.ask" },
+    }));
+    expect(html).not.toContain("因权限未外发");
+  });
 });

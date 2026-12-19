@@ -225,6 +225,36 @@ export class PgDocuments implements DocumentRepository {
     });
   }
 
+  // 独立的「批准/禁止外发」开关：只切换 external_allowed，不改变共享范围，并写入审计。
+  // 密级为「严格受限」的资料恒不可外发，直接拒绝。
+  async setExternalAllowed(id: string, externalAllowed: boolean, actor: DocumentAccessScope): Promise<DocumentRecord | null> {
+    return this.transaction(async (client) => {
+      const current = await client.query<DocumentRecord>(`SELECT ${fields} FROM eap.documents d
+        WHERE ${readable} AND d.id = $4 AND d.status = 'stored' FOR UPDATE OF d`, [
+        actor.userKey, actor.departmentIds, actor.managedDepartmentIds, id,
+      ]);
+      if (!current.rows[0]) return null;
+      if (!canManageRecord(actor, current.rows[0])) throw new DocumentError("permission_denied");
+      if (externalAllowed && current.rows[0].classification === "restricted") {
+        throw new DocumentError("restricted_document");
+      }
+
+      const { rows } = await client.query<DocumentRecord>(`UPDATE eap.documents d
+        SET external_allowed = $3,
+            updated_at = GREATEST(now(), d.updated_at)
+        WHERE ${manageable} AND d.id = $4 AND d.status = 'stored' RETURNING ${fields}`, [
+        actor.userKey, actor.managedDepartmentIds, externalAllowed, id,
+      ]);
+      if (!rows[0]) return null;
+
+      await client.query(`INSERT INTO eap.audit_events (id, event_type, actor_id, document_id, metrics)
+        VALUES ($1,'document.external_updated',$2,$3,$4)`, [
+        randomUUID(), actor.userKey, id, JSON.stringify({ externalAllowed }),
+      ]);
+      return rows[0];
+    });
+  }
+
   async markDeleted(id: string, actor: DocumentAccessScope = LEGACY_LOCAL_ACTOR) {
     return this.transaction(async (client) => {
       const current = await client.query<DocumentRecord>(`SELECT ${fields} FROM eap.documents d

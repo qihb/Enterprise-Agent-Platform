@@ -22,8 +22,8 @@ flowchart LR
 | 召回 | `pg_trgm` 的 `word_similarity`、`similarity` 与 pgvector 余弦距离各取最多 20 条；RRF (`k=60`) 融合后在有限候选上做词元覆盖率重排，无独立重排模型、中文全文引擎或关键词硬阈值 |
 | L0 | 没配置作答模型，或达到取数上限还在请求工具时，返回清单与初始片段；无资料、无片段才返回空。L0 不判定语义相关性 |
 | L1 | 有材料且配置模型时使用 [`policy.ts`](../../src/modules/qa/policy.ts) 统一作答，可在一次初答后最多再调用两次工具并归纳。实际模型异常返回 `503 llm_failed`，不自动退回 L0 |
-| 响应 | `level`、`found`、`answer`、`citations`、`reason`，并带 `source: "agent.ask"` 与 `stats`。编排实际使用 `found/no_match`；没有把所有预留原因码都接入，越权单份资料仍以 HTTP `404` 表达 |
-| 引用 | 结构化引用来自初次召回，含文件名、页码、块序号及最多 300 字的摘要。工具追加数据目前不会补进结构化引用；引用条数不是引用准确性的证明 |
+| 响应 | `level`、`found`、`answer`、`citations`、`localCitations`、`reason`，并带 `source: "agent.ask"` 与 `stats`。编排实际使用 `found/no_match`；没有把所有预留原因码都接入，越权单份资料仍以 HTTP `404` 表达 |
+| 引用 | 结构化引用来自初次召回，含文件名、页码、块序号及最多 300 字的摘要。未获准外发资料的命中片段单独放在 `localCitations`，只本地展示、不进模型上下文。工具追加数据目前不会补进结构化引用；引用条数不是引用准确性的证明 |
 
 当前是非问句提示要求在资料未提及时给出带限定语的判断；开放问句则说明资料未提及。检索未召回不等于资料一定没写，资料缺证也不等于现实中没有。`found` 表示返回了回答，不表示答案已被独立验证，模型给出缺证说明也可能是 `found: true`。
 
@@ -44,7 +44,7 @@ flowchart LR
 
 - [`fixtures.ts`](../../src/modules/qa/fixtures.ts) 和 [`eval.ts`](../../src/modules/qa/eval.ts) 提供问法回归样本及启发式评分。覆盖率、准确率、引用准确率、幻觉率和需澄清率用于对比回归；其中「引用准确率」目前只检查需引用的回答是否带引用，不核对页码或证据是否支持结论。
 - [`qa-repository.ts`](../../src/db/qa-repository.ts) 记录 `document.queried`，含身份、范围、`capability` 和 `metrics`（`modelCalls/toolCalls/citations`）；不写问题、答案、历史或片段明文，也不落库响应 `reason`。计数不是 token 数、延迟或账单，且不包含 Embedding 调用。
-- 启用外部作答模型可发送问题、历史、资料元数据、片段及取数结果；外部 Embedding 也可发送索引正文和查询。没有按密级自动阻断外发的策略，需先取得授权。MCP、企业身份、模型成本配额和大库上下文预算仍不是当前功能。
+- 启用外部作答模型可发送问题、历史、资料元数据、片段及取数结果；外部 Embedding 也可发送索引正文和查询。外发按资料逐份审批：获准外发（`external_allowed = true` 且非 `restricted`）的资料正文照常交给模型，未获准外发资料的正文一律不进模型上下文（工具取数同样拒绝），命中的片段改为本地展示并给出打开资料的链接，仅其元数据随清单外发并标注；范围内只要有至少一份获准资料即启用模型，全不获准才整次降级为本地切片匹配；解析失败或未提取到正文的资料不参与该判定。许可是独立开关，与共享范围解耦。MCP、企业身份、模型成本配额和大库上下文预算仍不是当前功能。
 
 详见[系统架构](overview.md)、[分块与索引](document-chunking.md)和[交付记录](../plans/iteration-roadmap.md)。
 

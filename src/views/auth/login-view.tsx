@@ -91,7 +91,7 @@ export function LoginView() {
             <CardDescription>使用飞书账号登录，部门归属与在职状态由飞书同步。</CardDescription>
           </CardHeader>
           <CardContent>
-            <Button render={<a href="/api/auth/login" />}>使用飞书账号登录 ↗</Button>
+            <Button nativeButton={false} render={<a href="/api/auth/login" />}>使用飞书账号登录 ↗</Button>
           </CardContent>
         </Card>
       ) : null}

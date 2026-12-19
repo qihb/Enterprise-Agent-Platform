@@ -40,6 +40,9 @@
 | `POST /api/documents` | 上传 PDF 字节流，使用 `application/pdf` 和编码后的 `X-File-Name` |
 | `PATCH /api/documents/[id]` | 以 JSON `{ documentType }` 修改资料类型，取值使用[受控词表](../../src/modules/documents/taxonomy.ts) |
 | `DELETE /api/documents/[id]` | 删除、清理，或重试待清理文件 |
+| `POST /api/documents/[id]/publish` | 以 JSON `{ departmentId, classification, externalAllowed }` 发布给部门 |
+| `POST /api/documents/[id]/revoke` | 撤回部门共享，恢复为私有 |
+| `POST /api/documents/[id]/external` | 以 JSON `{ externalAllowed }` 独立切换外发许可，不改变共享范围 |
 | `GET /api/documents/[id]/file` | 读取原 PDF；供下载与 canvas 预览 |
 | `GET` / `POST /api/documents/[id]/parse` | 查询解析任务 / 入队或重试 |
 | `GET /api/documents/[id]/pages/[page]` | 读取解密后的单页正文 |
@@ -51,5 +54,5 @@
 
 - 固定本机身份 `local-demo` 不是用户登录；本机同源校验失败返回 `403`，资源不存在或不可读返回 `404`。应用账号与迁移账号分开，不把应用层 ACL 当多租户隔离。
 - PDF、逐页正文和引用用分块密文采用 AES-256-GCM，但 `search_text` 明文及向量也落库，不能声称数据库中没有正文。数据库访问和备份都要按正文敏感级别控制。
-- 开启外部 LLM 或外部 Embedding 可能发送问题、历史、元数据或正文片段。当前没有按文档密级的外发策略，因此只对明确获准的资料启用。
+- 开启外部 LLM 或外部 Embedding 可能发送问题、历史、元数据或正文片段。外发按资料逐份审批：获准外发（`external_allowed = true` 且非 `restricted`）的资料正文照常交给模型归纳；未获准外发的资料正文一律不外发，命中的片段在本地展示并给出打开资料的链接，仅其元数据（文件名 / 页数 / 解析状态）随清单外发并标注「未获准外发」。范围内只要有至少一份获准资料即启用模型，全都不获准才整次降级为本地切片匹配；解析失败或未提取到正文的资料因没有正文可外发，不参与该判定。外发许可可在资料列表的「更多」菜单中独立切换，无需改变共享范围。
 - 当前没有 OCR、企业登录、对外 MCP 接入、写入型业务工具、自动备份或密钥轮换。运行见 [README](../../README.md)，已交付和验证范围见[功能交付路线](../plans/iteration-roadmap.md)。

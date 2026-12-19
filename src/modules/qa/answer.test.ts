@@ -44,6 +44,16 @@ describe("统一作答口径", () => {
     expect(prompt.user).toContain("[1] 手册.pdf 第3页");
     expect(prompt.user).toContain("问题：报销上限多少");
   });
+
+  it("未获准外发的资料在清单里带标记，口径说明只可引用元数据", async () => {
+    const { documentListText, ANSWER_POLICY } = await import(policyPath);
+    const restricted = view("内部机密.pdf");
+    const text = documentListText([view("公开.pdf"), restricted], new Set([restricted.id]));
+    expect(text).toContain("- 公开.pdf · 解析完成（2/2 页）");
+    expect(text).toContain("- 内部机密.pdf · 解析完成（2/2 页） · 未获准外发（仅元数据可见）");
+    expect(ANSWER_POLICY).toContain("未获准外发");
+    expect(ANSWER_POLICY).toContain("元数据");
+  });
 });
 
 describe("统一作答生成", () => {
@@ -88,6 +98,20 @@ describe("统一作答生成", () => {
     const result = await answer({ question: "我有哪些资料", documents: [view("a.pdf")], chunks: [] }, model);
     expect(result).toMatchObject({ level: "l1", found: true });
     expect(model.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("未获准外发的命中片段只回填 localCitations，绝不写进提示", async () => {
+    const { answer } = await import(modulePath);
+    const model = llm("根据资料 [1]。");
+    const result = await answer({
+      question: "问题", documents: [view("a.pdf")],
+      chunks: [chunk(0.01, 1, "公开正文")], localChunks: [chunk(0.5, 9, "机密正文")],
+    }, model);
+    const [messages] = (model.complete as ReturnType<typeof vi.fn>).mock.calls[0] as [{ content: string }[]];
+    expect(messages[1].content).toContain("公开正文");
+    expect(messages[1].content).not.toContain("机密正文");
+    expect(result.citations.map((citation: { snippet: string }) => citation.snippet)).toEqual(["公开正文"]);
+    expect(result.localCitations.map((citation: { snippet: string }) => citation.snippet)).toEqual(["机密正文"]);
   });
 
   it("模型失败收敛为 llm_failed", async () => {

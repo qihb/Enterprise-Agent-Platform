@@ -179,7 +179,7 @@ export function PermissionsView() {
                 {actor?.isPlatformAdmin ? "全员权限列表" : "本部门（含子部门）下属上传权限"}
                 <span className="ml-2 text-sm font-normal text-ink-muted">{members.length} 人</span>
               </CardTitle>
-              <Button variant="ghost" size="sm" onClick={() => void load()} disabled={busyKey !== null}>刷新</Button>
+              <Button variant="outline" size="sm" onClick={() => void load()} disabled={busyKey !== null}>刷新</Button>
             </CardHeader>
             <CardContent className="px-0">
               <Table>
@@ -237,7 +237,7 @@ export function PermissionsView() {
                                     </Button>
                                     <Button
                                       type="button"
-                                      variant="ghost"
+                                      variant="outline"
                                       size="xs"
                                       disabled={busyKey !== null}
                                       onClick={() => void updateDeptAdmin(member, scope.departmentId, false, false)}
@@ -265,7 +265,7 @@ export function PermissionsView() {
                                 </Select>
                                 <Button
                                   type="button"
-                                  variant="ghost"
+                                  variant="outline"
                                   size="sm"
                                   disabled={busyKey !== null || member.status !== "active"}
                                   onClick={() => void updateDeptAdmin(member, selectedDept, true, false)}
