@@ -4,6 +4,7 @@ import { ASK_SOURCE, orchestrate } from "../agent/orchestrator";
 import type { AgentResult, QueryStats, Turn } from "../agent/types";
 import { DocumentError, UUID } from "../documents/errors";
 import type { DocumentView } from "../documents/types";
+import type { ParseStatus } from "../parsing/types";
 import type { ChunkHit } from "../../db/qa-repository";
 import type { ChunkCrypto } from "./crypto";
 import { resolveDocument } from "./tools";
@@ -25,6 +26,10 @@ export type QaServiceOptions = { externalEmbedding?: boolean };
 function isExternalApproved(document: DocumentView): boolean {
   return document.externalAllowed === true && document.classification !== "restricted";
 }
+
+// 解析失败 / 未提取到正文的资料没有任何正文可外发，不参与外发判定；
+// 否则一份「废资料」会把同范围内其它资料的问答一并按在本地。
+const NO_EXTERNAL_CONTENT = new Set<ParseStatus | null>(["failed", "no_text"]);
 
 export class QaService {
   constructor(
@@ -55,10 +60,11 @@ export class QaService {
       throw new DocumentError("not_found");
     }
 
-    // 实时读取可见资料并核验外发许可：只要范围内存在未批准外发或受限资料，就绝不把问题/元数据/片段送给外部模型。
+    // 实时读取可见资料并核验外发许可：范围内只要存在未批准外发或受限资料（解析失败 / 无正文的资料除外），
+    // 就绝不把问题/元数据/片段送给外部模型。
     const visibleDocs = await this.listDocuments();
     const scopedDocs = documentId === null ? visibleDocs : visibleDocs.filter((doc) => doc.id === documentId);
-    const blockedByPolicy = scopedDocs.length > 0 && scopedDocs.some((doc) => !isExternalApproved(doc));
+    const blockedByPolicy = scopedDocs.some((doc) => !NO_EXTERNAL_CONTENT.has(doc.parseStatus) && !isExternalApproved(doc));
     const allowExternal = !blockedByPolicy;
     const effectiveLlm = allowExternal ? this.llm : null;
     const externalBlocked = blockedByPolicy && (Boolean(this.llm) || Boolean(this.options.externalEmbedding));
