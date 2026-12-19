@@ -146,7 +146,7 @@ export function QuestionPanel({ documentId, documentName, onJump, question, onQu
           value={value} maxLength={MAX_QUESTION_CHARS} disabled={busy}
           placeholder="用一句话提问，回答会标出来源与出处"
           onChange={(event) => change(event.target.value)} />
-        <button className="primary-button" type="submit" disabled={busy || !canAsk(value)}>{busy ? "提问中…" : "提问"}</button>
+        <button className="btn btn--primary" type="submit" disabled={busy || !canAsk(value)}>{busy ? "提问中…" : "提问"}</button>
       </div>
       <p className="qa-hint">只依据已解析的资料作答；答不上会说明原因，不编造。</p>
     </form>

@@ -125,7 +125,7 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
         ? working && job && job.totalPages > 0 ? `${parseLabel(job.status)} · ${job.progressPages}/${job.totalPages} 页` : parseLabel(job?.status ?? null)
         : "检查解析状态…"}</span>
       <div className="preview-actions">
-        {known && !job || job?.status === "failed" ? <button className="primary-button" disabled={busy || unavailable} onClick={() => void start()}>{busy ? "提交中…" : job ? "重试解析" : "开始解析"}</button> : null}
+        {known && !job || job?.status === "failed" ? <button className="btn btn--primary" disabled={busy || unavailable} onClick={() => void start()}>{busy ? "提交中…" : job ? "重试解析" : "开始解析"}</button> : null}
         <button className="text-button" onClick={() => { setPage(null); setLoading(canRead); setRevision((r) => r + 1); }}>重新检查</button>
         <a href={`/api/documents/${document.id}/file`}>下载原 PDF</a>
       </div>
