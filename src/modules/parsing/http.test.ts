@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ factory: vi.fn(), enqueue: vi.fn(), status: vi.fn(), page: vi.fn() }));
-vi.mock("../../db/client", () => ({ parsingService: mocks.factory }));
+const mocks = vi.hoisted(() => ({
+  factory: vi.fn(),
+  authFactory: vi.fn(),
+  verifyToken: vi.fn(),
+  enqueue: vi.fn(),
+  status: vi.fn(),
+  page: vi.fn(),
+}));
+vi.mock("../../db/client", () => ({ parsingService: mocks.factory, authService: mocks.authFactory }));
 const parsePath = "../../app/api/documents/[id]/parse/route";
 const pagePath = "../../app/api/documents/[id]/pages/[page]/route";
 const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -8,6 +15,13 @@ const origin = "http://127.0.0.1:3000";
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.factory.mockResolvedValue(mocks);
+  mocks.authFactory.mockResolvedValue({ verifyToken: mocks.verifyToken });
+  mocks.verifyToken.mockResolvedValue({
+    sessionId: "s1", userKey: "mock:demo-corp:emp-a", provider: "mock", tenantId: "demo-corp",
+    externalUserId: "emp-a", displayName: "员工A", primaryDepartmentId: "dept-rd",
+    departmentIds: ["dept-rd"], isPlatformAdmin: false, deptAdminScopes: [],
+    managedDepartmentIds: [], delegatableDepartmentIds: [], canUpload: true,
+  });
   mocks.enqueue.mockResolvedValue({ id, status: "queued" });
   mocks.status.mockResolvedValue(null);
   mocks.page.mockResolvedValue({ pageNumber: 1, text: "Hello", extractionStatus: "text", textLength: 5 });

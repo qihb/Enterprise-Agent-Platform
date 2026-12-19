@@ -101,4 +101,18 @@ describe("服务端数据库与存储配置", () => {
       expect(error).toMatchObject({ code: "not_configured" });
     }
   });
+
+  it("非生产环境默认使用隔离测试身份源，生产环境禁止 mock 且校验飞书配置", async () => {
+    const { authConfig } = await import(modulePath);
+    expect(authConfig({ NODE_ENV: "development" })).toMatchObject({ provider: "mock", orgRefreshSeconds: 300 });
+    expect(() => authConfig({ NODE_ENV: "production", AUTH_PROVIDER: "mock" })).toThrow();
+    expect(() => authConfig({ NODE_ENV: "production", AUTH_PROVIDER: "feishu" })).toThrow();
+    expect(authConfig({
+      NODE_ENV: "production", AUTH_PROVIDER: "feishu",
+      FEISHU_APP_ID: "cli_123", FEISHU_APP_SECRET: "sec_456",
+    })).toMatchObject({
+      provider: "feishu",
+      feishu: { appId: "cli_123", appSecret: "sec_456", baseUrl: "https://open.feishu.cn" },
+    });
+  });
 });

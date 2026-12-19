@@ -127,4 +127,39 @@ describe("问答服务（统一入口）", () => {
     expect(result).toMatchObject({ level: "l0", found: false, reason: "no_match" });
     expect(model.complete).not.toHaveBeenCalled();
   });
+
+  it("未批准外发或受限资料阻止调用外部模型与外部嵌入接口，并降级为本地回答且记录拦截审计", async () => {
+    const { QaService } = await import(modulePath);
+    const recordExternalBlocked = vi.fn(async () => undefined);
+    const store = sink({ recordExternalBlocked });
+    const model = { model: "m", complete: vi.fn(async () => "绝不应被外发") };
+    const externalEmbed = vi.fn(async () => [[0.1, 0.2]]);
+    const unapproved = { ...view("内部机密.pdf"), id: documentId, classification: "internal" as const, externalAllowed: false };
+
+    const blocked = await new QaService(
+      store, crypto, embedder(externalEmbed), model, async () => [unapproved], { externalEmbedding: true },
+    ).ask({ question: "苹果", documentId });
+    expect(model.complete).not.toHaveBeenCalled();
+    expect(externalEmbed).not.toHaveBeenCalled();
+    expect(blocked).toMatchObject({ level: "l0", found: true, externalBlocked: true });
+    expect(recordExternalBlocked).toHaveBeenCalledTimes(1);
+
+    // 即使 externalAllowed=true，只要密级为 restricted 也绝不外发
+    const restricted = { ...unapproved, classification: "restricted" as const, externalAllowed: true };
+    const blockedRestricted = await new QaService(
+      store, crypto, embedder(externalEmbed), model, async () => [restricted], { externalEmbedding: true },
+    ).ask({ question: "苹果", documentId });
+    expect(model.complete).not.toHaveBeenCalled();
+    expect(blockedRestricted.externalBlocked).toBe(true);
+
+    // 获准外发的普通内部资料允许调用模型
+    const approved = { ...unapproved, classification: "internal" as const, externalAllowed: true };
+    const ok = await new QaService(
+      store, crypto, embedder(externalEmbed), model, async () => [approved], { externalEmbedding: true },
+    ).ask({ question: "苹果", documentId });
+    expect(model.complete).toHaveBeenCalledTimes(1);
+    expect(externalEmbed).toHaveBeenCalledTimes(1);
+    expect(ok).toMatchObject({ level: "l1", found: true });
+    expect(ok.externalBlocked).toBeUndefined();
+  });
 });

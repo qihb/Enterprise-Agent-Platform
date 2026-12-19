@@ -1,6 +1,11 @@
 export const errors = {
   not_configured: [503, "本地保存尚未配置，请先配置专用数据库和文件加密密钥。"],
+  unauthorized: [401, "登录状态已失效，请重新登录。"],
   forbidden: [403, "仅允许本机同源访问。"],
+  upload_forbidden: [403, "暂未开通资料上传权限，请联系平台或部门管理员配置。"],
+  permission_denied: [403, "无权执行此操作。"],
+  external_blocked: [403, "命中未批准外发或受限资料，已阻止发送到外部模型。"],
+  invalid_request: [400, "请求参数无效。"],
   invalid_pdf: [400, "请选择有效的 PDF 文件。"],
   too_large: [413, "单个 PDF 不能超过 100 MB。"],
   not_found: [404, "资料不存在或已不可访问。"],

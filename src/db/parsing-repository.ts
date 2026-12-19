@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { DocumentError, LOCAL_OWNER } from "../modules/documents/errors";
+import { DocumentError } from "../modules/documents/errors";
 import { PageCrypto } from "../modules/parsing/crypto";
 import { completed, type Claim, type ExtractedPage, type ParseErrorCode, type ParseJob, type StoredPage } from "../modules/parsing/types";
+import { canManageRecord, documentReadableSql, LEGACY_LOCAL_ACTOR, type DocumentAccessScope } from "./authz";
 import type { SqlConnection, SqlPool } from "./repository";
 
 // Kept independent from the parser import so HTTP requests never load the PDF engine.
@@ -11,8 +12,11 @@ const fields = `j.id, j.document_id AS "documentId", j.status, j.parser_version 
   j.attempts, j.error_code AS "errorCode",
   j.updated_at::text AS "updatedAt", j.completed_at::text AS "completedAt"`;
 
+const readable = documentReadableSql("d", 2, 3, 4);
+
 export class PgParsing {
   constructor(private readonly pool: SqlPool) {}
+
   private async tx<T>(run: (client: SqlConnection) => Promise<T>): Promise<T> {
     let client: SqlConnection | undefined;
     let committing = false;
@@ -30,17 +34,41 @@ export class PgParsing {
       throw error instanceof DocumentError ? error : new DocumentError("database_failed");
     } finally { client?.release(destroy); }
   }
-  private async accessible(client: SqlConnection, id: string, skip = false) {
-    const { rows } = await client.query<{ id: string; storageKey: string }>(`SELECT d.id, d.storage_key AS "storageKey"
-      FROM eap.documents d JOIN eap.document_acl a ON a.document_id = d.id
-      WHERE d.id = $1 AND d.owner_id = $2 AND d.status = 'stored'
-        AND a.subject_id = $2 AND a.can_read
-      FOR UPDATE OF d ${skip ? "SKIP LOCKED" : ""}`, [id, LOCAL_OWNER]);
+
+  private async accessibleByUser(client: SqlConnection, id: string, actor: DocumentAccessScope) {
+    const { rows } = await client.query<{
+      id: string;
+      storageKey: string;
+      ownerId: string;
+      shareScope: string;
+      departmentId: string | null;
+    }>(`SELECT d.id, d.storage_key AS "storageKey", d.owner_id AS "ownerId",
+        d.share_scope AS "shareScope", d.department_id AS "departmentId"
+      FROM eap.documents d
+      WHERE d.id = $1 AND d.status = 'stored' AND ${readable}
+      FOR UPDATE OF d`, [id, actor.userKey, actor.departmentIds, actor.managedDepartmentIds]);
     return rows[0] ?? null;
   }
-  async enqueue(id: string): Promise<ParseJob> {
+
+  // 后台解析 worker 使用受限服务身份：要求文档仍在用且文档所有者仍具未撤销的有效读权 ACL。
+  private async accessibleForWorker(client: SqlConnection, id: string, skip = false) {
+    const { rows } = await client.query<{ id: string; storageKey: string }>(`SELECT d.id, d.storage_key AS "storageKey"
+      FROM eap.documents d
+      WHERE d.id = $1 AND d.status = 'stored'
+        AND EXISTS (
+          SELECT 1 FROM eap.document_acl a
+          WHERE a.document_id = d.id AND a.subject_type = 'user'
+            AND a.subject_id = d.owner_id AND a.can_read = true AND a.revoked_at IS NULL
+        )
+      FOR UPDATE OF d ${skip ? "SKIP LOCKED" : ""}`, [id]);
+    return rows[0] ?? null;
+  }
+
+  async enqueue(id: string, actor: DocumentAccessScope = LEGACY_LOCAL_ACTOR): Promise<ParseJob> {
     return this.tx(async (client) => {
-      if (!await this.accessible(client, id)) throw new DocumentError("not_found");
+      const doc = await this.accessibleByUser(client, id, actor);
+      if (!doc) throw new DocumentError("not_found");
+      if (!canManageRecord(actor, doc)) throw new DocumentError("permission_denied");
       const old = await client.query<ParseJob>(`SELECT ${fields} FROM eap.document_parse_jobs j WHERE document_id=$1 FOR UPDATE`, [id]);
       if (old.rows[0]) {
         const job = old.rows[0];
@@ -56,20 +84,22 @@ export class PgParsing {
       return result.rows[0];
     });
   }
-  async status(id: string): Promise<ParseJob | null> {
+
+  async status(id: string, actor: DocumentAccessScope = LEGACY_LOCAL_ACTOR): Promise<ParseJob | null> {
     return this.tx(async (client) => {
-      if (!await this.accessible(client, id)) throw new DocumentError("not_found");
+      if (!await this.accessibleByUser(client, id, actor)) throw new DocumentError("not_found");
       const { rows } = await client.query<ParseJob>(`SELECT ${fields} FROM eap.document_parse_jobs j WHERE document_id=$1`, [id]);
       return rows[0] ?? null;
     });
   }
+
   async claim(): Promise<Claim | null> {
     return this.tx(async (client) => {
       const candidates = await client.query<{ id: string; documentId: string }>(`SELECT id,document_id AS "documentId"
         FROM eap.document_parse_jobs WHERE status='queued' OR (status='running' AND lease_until < now())
         ORDER BY created_at,id LIMIT 20`);
       for (const candidate of candidates.rows) {
-        const doc = await this.accessible(client, candidate.documentId, true);
+        const doc = await this.accessibleForWorker(client, candidate.documentId, true);
         if (!doc) continue;
         const token = randomUUID();
         const { rows } = await client.query<Claim>(`UPDATE eap.document_parse_jobs j
@@ -84,6 +114,7 @@ export class PgParsing {
       return null;
     });
   }
+
   async publish(claim: Claim, pages: ExtractedPage[], crypto: PageCrypto) {
     if (!pages.length || pages.length > 200 || pages.reduce((n, p) => n + Buffer.byteLength(p.text), 0) > 5242880) {
       throw new DocumentError("database_failed");
@@ -92,7 +123,7 @@ export class PgParsing {
       ...page, ciphertext: crypto.encrypt(page.text, { documentId: claim.documentId, jobId: claim.id, pageNumber: page.pageNumber }),
     }));
     return this.tx(async (client) => {
-      if (!await this.accessible(client, claim.documentId)) return false;
+      if (!await this.accessibleForWorker(client, claim.documentId)) return false;
       const active = await client.query(`SELECT id FROM eap.document_parse_jobs
         WHERE id=$1 AND status='running' AND execution_token=$2 AND lease_until>now() FOR UPDATE`, [claim.id, claim.token]);
       if (!active.rows[0]) return false;
@@ -116,6 +147,7 @@ export class PgParsing {
       return true;
     });
   }
+
   async progress(claim: Claim, page: number, total: number) {
     const safeTotal = Math.max(0, Math.min(200, Math.floor(total)));
     const safePage = Math.max(0, Math.min(safeTotal, Math.floor(page)));
@@ -128,11 +160,12 @@ export class PgParsing {
       return Boolean(rows[0]);
     });
   }
+
   async fail(claim: Claim, code: ParseErrorCode, pages = 0) {
     // 仅超页数失败会带实际页数；越界或非法值回落为 0，避免违反列约束。
     const total = Number.isInteger(pages) && pages > 0 && pages <= 100000 ? pages : 0;
     return this.tx(async (client) => {
-      if (!await this.accessible(client, claim.documentId)) return false;
+      if (!await this.accessibleForWorker(client, claim.documentId)) return false;
       const { rows } = await client.query(`UPDATE eap.document_parse_jobs SET status='failed',error_code=$3,
         progress_pages=0,total_pages=$4,
         execution_token=NULL,lease_until=NULL,completed_at=now(),updated_at=now()
@@ -140,9 +173,10 @@ export class PgParsing {
       return Boolean(rows[0]);
     });
   }
-  async page(id: string, pageNumber: number): Promise<StoredPage> {
+
+  async page(id: string, pageNumber: number, actor: DocumentAccessScope = LEGACY_LOCAL_ACTOR): Promise<StoredPage> {
     return this.tx(async (client) => {
-      if (!await this.accessible(client, id)) throw new DocumentError("not_found");
+      if (!await this.accessibleByUser(client, id, actor)) throw new DocumentError("not_found");
       const { rows } = await client.query<StoredPage>(`SELECT p.document_id AS "documentId",p.job_id AS "jobId",
         p.page_number AS "pageNumber",p.text_ciphertext AS "textCiphertext",p.text_length AS "textLength",
         p.extraction_status AS "extractionStatus",j.status FROM eap.document_pages p

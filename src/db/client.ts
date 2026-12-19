@@ -1,18 +1,24 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { LocalStorage } from "../adapters/storage/local";
+import { FeishuIdentityProvider } from "../modules/auth/feishu-provider";
+import { MockIdentityProvider } from "../modules/auth/mock-provider";
+import { PgAuth } from "../modules/auth/repository";
+import { AuthService } from "../modules/auth/service";
+import type { ActorContext } from "../modules/auth/types";
 import { DocumentError } from "../modules/documents/errors";
 import { DocumentService } from "../modules/documents/service";
-import { readConfig } from "./config";
-import { PgDocuments, type SqlPool } from "./repository";
-import { PgParsing } from "./parsing-repository";
-import { ParsingService } from "../modules/parsing/service";
 import { PageCrypto } from "../modules/parsing/crypto";
-import { PgQa } from "./qa-repository";
+import { ParsingService } from "../modules/parsing/service";
 import { ChunkCrypto } from "../modules/qa/crypto";
 import { embeddingProvider } from "../modules/qa/embedding";
 import { llmProvider } from "../modules/qa/llm";
 import { QaService } from "../modules/qa/service";
+import { LEGACY_LOCAL_ACTOR, type DocumentAccessScope } from "./authz";
+import { readConfig } from "./config";
+import { PgParsing } from "./parsing-repository";
+import { PgQa } from "./qa-repository";
+import { PgDocuments, type SqlPool } from "./repository";
 
 type PoolInstance = SqlPool & { on(event: "error", handler: () => void): void };
 type PgDriver = { Pool: new (options: Record<string, unknown>) => PoolInstance };
@@ -29,7 +35,7 @@ export function databaseDriver(): PgDriver {
   }
 }
 
-export async function documentService() {
+async function ensurePool() {
   const config = readConfig();
   if (!globals.eapPool) {
     // Refuse undeclared residual packages; never install or migrate at runtime.
@@ -45,23 +51,46 @@ export async function documentService() {
   if (globals.eapPool.url !== config.connectionString) throw new DocumentError("not_configured");
   const repository = new PgDocuments(globals.eapPool.pool);
   await repository.check();
-  return new DocumentService(repository, new LocalStorage(config.storageDirectory, config.encryptionKey));
+  return { config, pool: globals.eapPool.pool, repository };
 }
 
-export async function parsingService() {
-  await documentService();
-  const config = readConfig();
-  return new ParsingService(new PgParsing(globals.eapPool!.pool), new PageCrypto(config.encryptionKey));
+function toScope(actor?: ActorContext): DocumentAccessScope {
+  return actor
+    ? { userKey: actor.userKey, departmentIds: actor.departmentIds, managedDepartmentIds: actor.managedDepartmentIds }
+    : LEGACY_LOCAL_ACTOR;
 }
 
-export async function qaService() {
-  const documents = await documentService();
-  const config = readConfig();
+export async function authService() {
+  const { config, pool } = await ensurePool();
+  const provider = config.auth.provider === "feishu"
+    ? new FeishuIdentityProvider(config.auth.feishu)
+    : new MockIdentityProvider();
+  return new AuthService(provider, new PgAuth(pool), {
+    orgRefreshSeconds: config.auth.orgRefreshSeconds,
+    sessionTtlSeconds: config.auth.sessionTtlSeconds,
+    bootstrapAdminKey: process.env.FEISHU_BOOTSTRAP_ADMIN_KEY,
+  });
+}
+
+export async function documentService(actor?: ActorContext) {
+  const { config, repository } = await ensurePool();
+  return new DocumentService(repository, new LocalStorage(config.storageDirectory, config.encryptionKey), actor);
+}
+
+export async function parsingService(actor?: ActorContext) {
+  const { config, pool } = await ensurePool();
+  return new ParsingService(new PgParsing(pool), new PageCrypto(config.encryptionKey), toScope(actor));
+}
+
+export async function qaService(actor?: ActorContext) {
+  const { config, pool, repository } = await ensurePool();
+  const documents = new DocumentService(repository, new LocalStorage(config.storageDirectory, config.encryptionKey), actor);
   return new QaService(
-    new PgQa(globals.eapPool!.pool),
+    new PgQa(pool, toScope(actor)),
     new ChunkCrypto(config.encryptionKey),
     embeddingProvider(config.embedding),
     llmProvider(config.llm),
     () => documents.list(),
+    { externalEmbedding: config.embedding.provider === "api" },
   );
 }

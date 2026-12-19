@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { QueryStats } from "../modules/agent/types";
-import { DocumentError, LOCAL_OWNER } from "../modules/documents/errors";
+import { DocumentError } from "../modules/documents/errors";
 import { CHUNK_MAX_COUNT } from "../modules/qa/chunking";
 import type { ChunkCrypto } from "../modules/qa/crypto";
+import { documentReadableSql, LEGACY_LOCAL_ACTOR, type DocumentAccessScope } from "./authz";
 import type { SqlConnection, SqlPool } from "./repository";
 
 export type ChunkInput = { pageNumber: number; chunkIndex: number; text: string; embedding: number[] | null };
@@ -32,18 +33,20 @@ export const RECALL_LIMIT_MAX = 100;
 const hitFields = `c.document_id AS "documentId", c.job_id AS "jobId", c.page_no AS "pageNumber",
   c.chunk_index AS "chunkIndex", c.text_cipher AS "textCipher", d.filename AS "filename"`;
 const hitJoins = `FROM eap.document_chunks c
-  JOIN eap.documents d ON d.id = c.document_id
-  JOIN eap.document_acl a ON a.document_id = c.document_id`;
-// 先按身份 + ACL 圈定有权查看的资料（$2 为固定本机身份），再在候选集内召回。
-const hitVisible = `d.owner_id = $2 AND d.status = 'stored' AND a.subject_id = $2 AND a.can_read`;
-const hitScope = `($3::uuid IS NULL OR c.document_id = $3::uuid)`;
+  JOIN eap.documents d ON d.id = c.document_id`;
+// 先按实时身份 + 部门/用户 ACL（EXISTS 子查询，避免多条 ACL 产生重复行）圈定有权查看的资料，再在候选集内召回。
+const hitVisible = `d.status = 'stored' AND ${documentReadableSql("d", 2, 3, 4)}`;
+const hitScope = `($5::uuid IS NULL OR c.document_id = $5::uuid)`;
 
 function assertRecall(limit: number) {
   if (!Number.isInteger(limit) || limit < 1 || limit > RECALL_LIMIT_MAX) throw new DocumentError("database_failed");
 }
 
 export class PgQa {
-  constructor(private readonly pool: SqlPool) {}
+  constructor(
+    private readonly pool: SqlPool,
+    private readonly actor: DocumentAccessScope = LEGACY_LOCAL_ACTOR,
+  ) {}
 
   private async tx<T>(run: (client: SqlConnection) => Promise<T>): Promise<T> {
     let client: SqlConnection | undefined;
@@ -73,11 +76,16 @@ export class PgQa {
     } finally { client?.release(); }
   }
 
-  private async accessible(client: SqlConnection, id: string) {
+  // 后台索引 worker 受限服务身份：要求文档仍在用且文档所有者仍具未撤销的有效读权 ACL。
+  private async accessibleForWorker(client: SqlConnection, id: string) {
     const { rows } = await client.query<{ id: string }>(`SELECT d.id FROM eap.documents d
-      JOIN eap.document_acl a ON a.document_id = d.id
-      WHERE d.id = $1 AND d.owner_id = $2 AND d.status = 'stored'
-        AND a.subject_id = $2 AND a.can_read FOR UPDATE OF d`, [id, LOCAL_OWNER]);
+      WHERE d.id = $1 AND d.status = 'stored'
+        AND EXISTS (
+          SELECT 1 FROM eap.document_acl a
+          WHERE a.document_id = d.id AND a.subject_type = 'user'
+            AND a.subject_id = d.owner_id AND a.can_read = true AND a.revoked_at IS NULL
+        )
+      FOR UPDATE OF d`, [id]);
     return rows[0] ?? null;
   }
 
@@ -97,7 +105,7 @@ export class PgQa {
       ciphertext: crypto.encrypt(chunk.text, { documentId, jobId, pageNumber: chunk.pageNumber, chunkIndex: chunk.chunkIndex }),
     }));
     return this.tx(async (client) => {
-      if (!await this.accessible(client, documentId)) return false;
+      if (!await this.accessibleForWorker(client, documentId)) return false;
       await client.query("DELETE FROM eap.document_chunks WHERE document_id = $1", [documentId]);
       for (const chunk of encrypted) {
         await client.query(`INSERT INTO eap.document_chunks
@@ -117,9 +125,9 @@ export class PgQa {
   async canRead(documentId: string): Promise<boolean> {
     return this.read(async (client) => {
       const { rows } = await client.query<{ id: string }>(`SELECT d.id FROM eap.documents d
-        JOIN eap.document_acl a ON a.document_id = d.id
-        WHERE d.id = $1 AND d.owner_id = $2 AND d.status = 'stored' AND a.subject_id = $2 AND a.can_read`,
-      [documentId, LOCAL_OWNER]);
+        WHERE d.id = $1 AND ${hitVisible}`, [
+        documentId, this.actor.userKey, this.actor.departmentIds, this.actor.managedDepartmentIds,
+      ]);
       return Boolean(rows[0]);
     });
   }
@@ -129,14 +137,22 @@ export class PgQa {
   async recordQuery(documentId: string | null, capability: string, metrics: QueryStats | null = null) {
     return this.tx(async (client) => {
       await client.query(`INSERT INTO eap.audit_events (id, event_type, actor_id, document_id, capability, metrics)
-        VALUES ($1,'document.queried',$2,$3,$4,$5)`,
-      [randomUUID(), LOCAL_OWNER, documentId, capability, metrics ? JSON.stringify(metrics) : null]);
+        VALUES ($1,'document.queried',$2,$3,$4,$5)`, [
+        randomUUID(), this.actor.userKey, documentId, capability, metrics ? JSON.stringify(metrics) : null,
+      ]);
     });
   }
 
-  // 关键词路：以 word_similarity 为主排序（把查询当「词」去匹配正文里的连续片段，
-  // 比整串 similarity 更适合中文短查询嵌在长正文中的情形），similarity 作次排序。
-  // 仍不加相似度阈值过滤，最终排序交由上层 RRF 融合、向量路与覆盖率重排共同决定。
+  async recordExternalBlocked(documentId: string | null, reason: string) {
+    return this.tx(async (client) => {
+      await client.query(`INSERT INTO eap.audit_events (id, event_type, actor_id, document_id, metrics)
+        VALUES ($1,'security.external_blocked',$2,$3,$4)`, [
+        randomUUID(), this.actor.userKey, documentId, JSON.stringify({ reason }),
+      ]);
+    });
+  }
+
+  // 关键词路：以 word_similarity 为主排序，先执行权限过滤再召回。
   async keywordHits(input: RecallInput & { query: string }): Promise<KeywordHit[]> {
     assertRecall(input.limit);
     return this.read(async (client) => {
@@ -146,13 +162,15 @@ export class PgQa {
         ${hitJoins}
         WHERE ${hitVisible} AND ${hitScope}
         ORDER BY "wordSimilarity" DESC, "similarity" DESC, c.document_id, c.chunk_index
-        LIMIT $4`, [input.query, LOCAL_OWNER, input.documentId ?? null, input.limit]);
+        LIMIT $6`, [
+        input.query, this.actor.userKey, this.actor.departmentIds, this.actor.managedDepartmentIds,
+        input.documentId ?? null, input.limit,
+      ]);
       return rows;
     });
   }
 
-  // 页级读取：取某份资料某一页的全部分块（仍以密文返回，由上层解密），供「读某一页」按需取数。
-  // 与召回走同一套身份 + ACL 可见性，越权读取的页一律取不到。
+  // 页级读取：与召回走同一套身份 + ACL 可见性，越权读取的页一律取不到。
   async pageHits(input: { documentId: string; pageNumber: number }): Promise<ChunkHit[]> {
     if (!Number.isInteger(input.pageNumber) || input.pageNumber < 1 || input.pageNumber > 200) {
       throw new DocumentError("database_failed");
@@ -160,13 +178,16 @@ export class PgQa {
     return this.read(async (client) => {
       const { rows } = await client.query<ChunkHit>(`SELECT ${hitFields}
         ${hitJoins}
-        WHERE ${hitVisible} AND c.document_id = $1 AND c.page_no = $3
-        ORDER BY c.chunk_index`, [input.documentId, LOCAL_OWNER, input.pageNumber]);
+        WHERE ${hitVisible} AND c.document_id = $1 AND c.page_no = $5
+        ORDER BY c.chunk_index`, [
+        input.documentId, this.actor.userKey, this.actor.departmentIds, this.actor.managedDepartmentIds,
+        input.pageNumber,
+      ]);
       return rows;
     });
   }
 
-  // 向量路：按余弦距离取候选；无嵌入的分块自然被排除。
+  // 向量路：按余弦距离取候选；先执行权限过滤再召回。
   async vectorHits(input: RecallInput & { embedding: number[] }): Promise<VectorHit[]> {
     assertRecall(input.limit);
     if (!Array.isArray(input.embedding) || input.embedding.length < 1 || input.embedding.length > 4096
@@ -180,7 +201,10 @@ export class PgQa {
         ${hitJoins}
         WHERE ${hitVisible} AND c.embedding IS NOT NULL AND ${hitScope}
         ORDER BY "distance", c.document_id, c.chunk_index
-        LIMIT $4`, [vector, LOCAL_OWNER, input.documentId ?? null, input.limit]);
+        LIMIT $6`, [
+        vector, this.actor.userKey, this.actor.departmentIds, this.actor.managedDepartmentIds,
+        input.documentId ?? null, input.limit,
+      ]);
       return rows;
     });
   }

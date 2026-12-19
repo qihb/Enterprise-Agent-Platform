@@ -1,6 +1,7 @@
 import { qaService } from "../../../../../db/client";
-import { authorize, failure, json } from "../../../../../modules/documents/http";
+import { requireActor } from "../../../../../modules/auth/http";
 import { DocumentError, UUID } from "../../../../../modules/documents/errors";
+import { authorize, failure, json } from "../../../../../modules/documents/http";
 import { questionFrom } from "../../../../../modules/qa/http";
 
 export const runtime = "nodejs";
@@ -12,7 +13,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const { id } = await context.params;
     if (!UUID.test(id)) throw new DocumentError("not_found");
     const question = await questionFrom(request);
-    return json(await (await qaService()).ask({ question: question.question, documentId: id, history: question.history }));
+    const actor = await requireActor(request);
+    return json(await (await qaService(actor)).ask({ question: question.question, documentId: id, history: question.history }));
   } catch (error) {
     return failure(error);
   }

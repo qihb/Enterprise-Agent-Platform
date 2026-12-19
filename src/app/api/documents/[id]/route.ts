@@ -1,6 +1,7 @@
 import { documentService } from "../../../../db/client";
-import { authorize, failure, json } from "../../../../modules/documents/http";
+import { requireActor } from "../../../../modules/auth/http";
 import { DocumentError } from "../../../../modules/documents/errors";
+import { authorize, failure, json } from "../../../../modules/documents/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,7 +10,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   try {
     authorize(request, true);
     const { id } = await context.params;
-    return json(await (await documentService()).remove(id));
+    const actor = await requireActor(request);
+    return json(await (await documentService(actor)).remove(id));
   } catch (error) {
     return failure(error);
   }
@@ -24,7 +26,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       throw new DocumentError("invalid_type");
     }
     const body = await request.json().catch(() => null) as { documentType?: unknown } | null;
-    return json(await (await documentService()).setType(id, body?.documentType));
+    const actor = await requireActor(request);
+    return json(await (await documentService(actor)).setType(id, body?.documentType));
   } catch (error) {
     return failure(error);
   }

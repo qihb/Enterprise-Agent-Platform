@@ -16,9 +16,15 @@ export type QaSink = RecallSink & {
   canRead(documentId: string): Promise<boolean>;
   pageHits(input: { documentId: string; pageNumber: number }): Promise<ChunkHit[]>;
   recordQuery(documentId: string | null, capability: string, metrics: QueryStats | null): Promise<unknown>;
+  recordExternalBlocked?(documentId: string | null, reason: string): Promise<unknown>;
 };
 
 export type AskInput = { question: string; documentId?: string; history?: readonly Turn[] };
+export type QaServiceOptions = { externalEmbedding?: boolean };
+
+function isExternalApproved(document: DocumentView): boolean {
+  return document.externalAllowed === true && document.classification !== "restricted";
+}
 
 export class QaService {
   constructor(
@@ -27,10 +33,12 @@ export class QaService {
     private readonly embedder: EmbeddingProvider,
     private readonly llm: LlmProvider | null,
     private readonly listDocuments: () => Promise<DocumentView[]>,
+    private readonly options: QaServiceOptions = {},
   ) {}
 
   // 查询嵌入失败不该阻断问答：降级为纯关键词路，仍能给出带出处的答案。
-  private async queryEmbedding(question: string) {
+  private async queryEmbedding(question: string, allowExternal: boolean) {
+    if (this.options.externalEmbedding && !allowExternal) return null;
     try {
       return (await this.embedder.embed([question]))[0] ?? null;
     } catch {
@@ -38,7 +46,7 @@ export class QaService {
     }
   }
 
-  // 统一入口：校验 → 确认可见性 → 交给编排层「取数 + 一次归纳」→ 写审计。
+  // 统一入口：校验 → 确认可见性 → 外发合规判定 → 交给编排层「取数 + 一次归纳」→ 写审计。
   async ask(input: AskInput): Promise<AgentResult> {
     const question = input.question.trim();
     if (!question || [...question].length > QUESTION_MAX_CHARS) throw new DocumentError("invalid_query");
@@ -46,20 +54,29 @@ export class QaService {
     if (documentId !== null && (!UUID.test(documentId) || !await this.sink.canRead(documentId))) {
       throw new DocumentError("not_found");
     }
+
+    // 实时读取可见资料并核验外发许可：只要范围内存在未批准外发或受限资料，就绝不把问题/元数据/片段送给外部模型。
+    const visibleDocs = await this.listDocuments();
+    const scopedDocs = documentId === null ? visibleDocs : visibleDocs.filter((doc) => doc.id === documentId);
+    const blockedByPolicy = scopedDocs.length > 0 && scopedDocs.some((doc) => !isExternalApproved(doc));
+    const allowExternal = !blockedByPolicy;
+    const effectiveLlm = allowExternal ? this.llm : null;
+    const externalBlocked = blockedByPolicy && (Boolean(this.llm) || Boolean(this.options.externalEmbedding));
+
     const history = input.history ?? [];
     const scope = documentId ?? undefined;
     const retrieveScoped = async (query: string, scoped?: string) => {
-      const embedding = await this.queryEmbedding(query);
+      const embedding = await this.queryEmbedding(query, allowExternal);
       return retrieve(this.sink, this.crypto, { query, embedding, documentId: scoped });
     };
     const result = await orchestrate(
       { question, documentId, history },
       {
-        listDocuments: this.listDocuments,
+        listDocuments: async () => visibleDocs,
         retrieve: (query) => retrieveScoped(query, scope),
         // 按需取数：可按文件名把范围收窄到某一份资料，未给出则沿用会话范围。
         search: async ({ query, filename }) => {
-          const target = filename ? resolveDocument(await this.listDocuments(), filename) : null;
+          const target = filename ? resolveDocument(visibleDocs, filename) : null;
           if (filename && !target) return [];
           return retrieveScoped(query, target?.id ?? scope);
         },
@@ -75,10 +92,13 @@ export class QaService {
           });
           return texts.length ? texts.join("\n") : null;
         },
-        llm: this.llm,
+        llm: effectiveLlm,
       },
     );
+    if (externalBlocked) {
+      await this.sink.recordExternalBlocked?.(documentId, "unapproved_or_restricted_document");
+    }
     await this.sink.recordQuery(documentId, result.source ?? ASK_SOURCE, result.stats ?? null);
-    return result;
+    return externalBlocked ? { ...result, externalBlocked: true } : result;
   }
 }

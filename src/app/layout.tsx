@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "资料库 | Enterprise Agent Platform",
-  description: "企业 Agent 平台本地 PDF 资料管理。解析与问答尚未接入。",
+  description: "企业 Agent 平台资料管理、部门授权、逐页解析与合规问答。",
   robots: { index: false, follow: false },
   icons: { icon: "data:," },
 };

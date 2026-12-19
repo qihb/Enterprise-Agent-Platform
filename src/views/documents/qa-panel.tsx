@@ -25,6 +25,7 @@ export type Answer = {
   citations: Citation[];
   reason?: Reason;
   source?: string;
+  externalBlocked?: boolean;
 };
 
 // 来源 → 人话标签。统一入口后不再区分「能力」，对外只报一个来源。
@@ -70,6 +71,7 @@ export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: 
   const source = answer.source ? SOURCE_LABEL[answer.source] ?? answer.source : null;
   return <div className="qa-answer">
     {source ? <p className="qa-answer-source">来源 · {source}</p> : null}
+    {answer.externalBlocked ? <p className="qa-compliance-badge">已启用本地合规回答 · 包含未批准外发或受限资料，未发送到外部模型</p> : null}
     {label ? <p className="qa-answer-scope">提问范围 · {label}</p> : null}
     {answer.answer ? <pre>{answer.answer}</pre>
       : <p className="qa-not-found">{EMPTY_TEXT[answer.reason ?? "found"]}</p>}

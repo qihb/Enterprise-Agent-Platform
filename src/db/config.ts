@@ -20,6 +20,19 @@ export type LlmConfig = {
   apiKey: string;
 };
 
+export type AuthProviderName = "mock" | "feishu";
+export type AuthConfig = {
+  provider: AuthProviderName;
+  orgRefreshSeconds: number;
+  sessionTtlSeconds: number;
+  feishu: {
+    appId: string;
+    appSecret: string;
+    redirectUri: string;
+    baseUrl: string;
+  };
+};
+
 export function databaseUrl(value: string | undefined) {
   try {
     const url = new URL(value ?? "");
@@ -74,6 +87,30 @@ export function llmConfig(env: Record<string, string | undefined> = process.env)
   };
 }
 
+export function authConfig(env: Record<string, string | undefined> = process.env): AuthConfig {
+  const isProd = env.NODE_ENV === "production";
+  const rawProvider = env.AUTH_PROVIDER?.trim() || (isProd ? "feishu" : "mock");
+  if (rawProvider !== "mock" && rawProvider !== "feishu") throw new DocumentError("not_configured");
+  if (isProd && rawProvider === "mock") throw new DocumentError("not_configured");
+  const orgRefreshSeconds = Number(env.AUTH_ORG_REFRESH_SECONDS?.trim() || "300");
+  const sessionTtlSeconds = Number(env.AUTH_SESSION_TTL_SECONDS?.trim() || String(8 * 3600));
+  if (!Number.isInteger(orgRefreshSeconds) || orgRefreshSeconds < 0 || orgRefreshSeconds > 86400
+    || !Number.isInteger(sessionTtlSeconds) || sessionTtlSeconds < 60 || sessionTtlSeconds > 30 * 86400) {
+    throw new DocumentError("not_configured");
+  }
+  const appId = env.FEISHU_APP_ID?.trim() ?? "";
+  const appSecret = env.FEISHU_APP_SECRET?.trim() ?? "";
+  const redirectUri = httpUrl(env.FEISHU_REDIRECT_URI?.trim() || "http://127.0.0.1:3000/api/auth/callback");
+  const baseUrl = httpUrl(env.FEISHU_BASE_URL?.trim() || "https://open.feishu.cn");
+  if (rawProvider === "feishu" && (!appId || !appSecret)) throw new DocumentError("not_configured");
+  return {
+    provider: rawProvider,
+    orgRefreshSeconds,
+    sessionTtlSeconds,
+    feishu: { appId, appSecret, redirectUri, baseUrl },
+  };
+}
+
 export function readConfig(env: Record<string, string | undefined> = process.env) {
   const connectionString = databaseUrl(env.DATABASE_URL);
   const encryptionKey = env.DOCUMENT_ENCRYPTION_KEY ?? "";
@@ -84,5 +121,5 @@ export function readConfig(env: Record<string, string | undefined> = process.env
     throw new DocumentError("not_configured");
   }
   return { connectionString, encryptionKey, storageDirectory: normalize(directory),
-    embedding: embeddingConfig(env), llm: llmConfig(env) };
+    embedding: embeddingConfig(env), llm: llmConfig(env), auth: authConfig(env) };
 }

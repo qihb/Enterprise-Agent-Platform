@@ -50,6 +50,10 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (sizeLimit.rows[0] && !sizeLimit.rows[0].present) {
       await client.query(await readFile(new URL("./migrations/006_document_size_limit.sql", import.meta.url), "utf8"));
     }
+    const auth = await client.query<{ table: string | null }>("SELECT to_regclass('eap.auth_sessions')::text AS table");
+    if (!auth.rows[0].table) {
+      await client.query(await readFile(new URL("./migrations/011_identity_and_authz.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -61,17 +65,21 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     await pool?.end();
   });
 
-  it("保留文档、ACL、审计并新增解析任务、页面表与问答分块表", async () => {
+  it("保留既有表并新增身份会话、平台角色与上传许可表", async () => {
     const { rows } = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'eap' ORDER BY tablename",
     );
     expect(rows.map((row) => row.tablename)).toEqual([
-      "audit_events", "document_acl", "document_chunks", "document_pages", "document_parse_jobs", "documents",
+      "audit_events", "auth_sessions", "document_acl", "document_chunks",
+      "document_pages", "document_parse_jobs", "documents", "upload_permissions", "user_platform_roles",
     ]);
   });
-  it("默认已保存、未外发、无需清理，具有生命周期时间戳", async () => {
+  it("默认已保存、私有、未外发、无需清理，具有生命周期时间戳", async () => {
     const { rows } = await client.query("SELECT * FROM eap.documents WHERE id = $1", [id]);
-    expect(rows[0]).toMatchObject({ status: "stored", external_allowed: false, cleanup_pending: false, deleted_at: null });
+    expect(rows[0]).toMatchObject({
+      status: "stored", share_scope: "private", department_id: null,
+      external_allowed: false, cleanup_pending: false, deleted_at: null,
+    });
     expect(rows[0]).toHaveProperty("updated_at");
   });
   it.each([
@@ -79,7 +87,7 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     ["filename", "bad.txt"], ["filename", "bad\n.pdf"], ["filename", ""],
     ["size_bytes", 4], ["size_bytes", 104857601], ["content_hash", "bad"],
     ["storage_key", `${randomUUID()}.pdf.enc`], ["classification", "public"],
-    ["external_allowed", true], ["status", "queued"], ["cleanup_pending", true],
+    ["share_scope", "department"], ["status", "queued"], ["cleanup_pending", true],
   ])("拒绝非法 %s 字段：%s", async (field, value) => {
     await expect(client.query(`UPDATE eap.documents SET ${field} = $1 WHERE id = $2`, [value, id]))
       .rejects.toMatchObject({ code: "23514" });
@@ -205,5 +213,26 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
       has_table_privilege('eap_v1_app','eap.document_chunks','UPDATE') AS mutate,
       has_table_privilege('eap_v1_app','eap.document_chunks','TRUNCATE') AS wipe`);
     expect(rows[0]).toEqual({ read: true, append: true, purge: true, mutate: false, wipe: false });
+  });
+  it("平台角色表校验部门范围与下放权限边界，会话表不允许应用角色硬删除", async () => {
+    await client.query("SAVEPOINT bad_role");
+    await expect(client.query(`INSERT INTO eap.user_platform_roles
+      (user_key,role,scope_department_id,can_delegate_upload,granted_by)
+      VALUES ('mock:t:admin','platform_admin','',true,'system')`)).rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT bad_role");
+    await client.query("SAVEPOINT bad_dept");
+    await expect(client.query(`INSERT INTO eap.user_platform_roles
+      (user_key,role,scope_department_id,can_delegate_upload,granted_by)
+      VALUES ('mock:t:m','dept_admin','',true,'system')`)).rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT bad_dept");
+    await expect(client.query(`INSERT INTO eap.user_platform_roles
+      (user_key,role,scope_department_id,can_delegate_upload,granted_by)
+      VALUES ('mock:t:m','dept_admin','dept-rd',true,'mock:t:admin')`)).resolves.toBeDefined();
+    const { rows } = await client.query(`SELECT
+      has_table_privilege('eap_v1_app','eap.auth_sessions','SELECT,INSERT,UPDATE') AS sess_rw,
+      has_table_privilege('eap_v1_app','eap.auth_sessions','DELETE,TRUNCATE') AS sess_del,
+      has_table_privilege('eap_v1_app','eap.upload_permissions','SELECT,INSERT,UPDATE') AS upload_rw,
+      has_table_privilege('eap_v1_app','eap.user_platform_roles','SELECT,INSERT,UPDATE,DELETE') AS role_rw`);
+    expect(rows[0]).toEqual({ sess_rw: true, sess_del: false, upload_rw: true, role_rw: true });
   });
 });
