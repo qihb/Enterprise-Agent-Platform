@@ -2,8 +2,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-// 无 Next 运行时上下文时 useRouter 会抛错，这里提供最小桩。
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }) }));
+// 无 Next 运行时上下文时 useRouter / useSearchParams 会抛错，这里提供最小桩。
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 const modulePath = "./workspace";
 describe("资料页面状态", () => {
@@ -43,10 +46,10 @@ describe("资料页面状态", () => {
     expect(parseHint("succeeded")).toBeNull();
     expect(parseHint(null)).toBeNull();
   });
-  it("跨资料库提问入口可展示，未配置时仍提示配置", async () => {
+  it("跨资料库提问已迁出页面，未配置时仍提示配置", async () => {
     const { DocumentWorkspace } = await import(modulePath);
     const html = renderToStaticMarkup(createElement(DocumentWorkspace, { initialUnavailable: true }));
-    expect(html).toContain("跨资料库提问");
+    expect(html).not.toContain("跨资料库提问");
     expect(html).toContain("本地保存尚未配置");
   });
   it("外发开关对严格受限与未提取正文的资料给出禁用原因，其余可切换", async () => {

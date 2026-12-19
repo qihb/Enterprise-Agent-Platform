@@ -61,6 +61,10 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (externalAudit.rows[0] && !externalAudit.rows[0].present) {
       await client.query(await readFile(new URL("./migrations/012_audit_external_updated.sql", import.meta.url), "utf8"));
     }
+    const chat = await client.query<{ table: string | null }>("SELECT to_regclass('eap.chat_messages')::text AS table");
+    if (!chat.rows[0].table) {
+      await client.query(await readFile(new URL("./migrations/013_chat_memory.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -72,12 +76,12 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     await pool?.end();
   });
 
-  it("保留既有表并新增身份会话、平台角色与上传许可表", async () => {
+  it("保留既有表并新增身份会话、平台角色、上传许可与聊天记忆表", async () => {
     const { rows } = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'eap' ORDER BY tablename",
     );
     expect(rows.map((row) => row.tablename)).toEqual([
-      "audit_events", "auth_sessions", "document_acl", "document_chunks",
+      "audit_events", "auth_sessions", "chat_messages", "document_acl", "document_chunks",
       "document_pages", "document_parse_jobs", "documents", "upload_permissions", "user_platform_roles",
     ]);
   });

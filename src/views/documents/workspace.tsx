@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Download, Inbox, Info, Loader2, MoreHorizontal, Upload, X } from "lucide-react";
 import type { ActorContext, AuthProviderName, DepartmentNode, DirectoryUser } from "../../modules/auth/types";
@@ -12,7 +12,6 @@ import { DOCUMENT_TYPES } from "../../modules/documents/taxonomy";
 import type { ParseErrorCode, ParseStatus } from "../../modules/parsing/types";
 import { parseLabel, parseErrorReason } from "../../modules/parsing/labels";
 import { MAX_PDF_BYTES } from "../../modules/documents/errors";
-import { QuestionPanel, type Citation } from "./qa-panel";
 import { AppShell } from "../shell/app-shell";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -131,6 +130,7 @@ async function fetchList(scope: DocumentListScope, signal: AbortSignal) {
 
 export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: boolean }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [items, setItems] = useState<DocumentView[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [unavailable, setUnavailable] = useState(initialUnavailable);
@@ -157,7 +157,8 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [pageIndex, setPageIndex] = useState(1);
   const [preview, setPreview] = useState<{ document: DocumentView; page: number } | null>(null);
-  const [crossQuestion, setCrossQuestion] = useState("");
+  // 用户关闭过来自 URL 的预览后记住该资料，避免列表轮询把它反复打开。
+  const [dismissedUrlDoc, setDismissedUrlDoc] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const xhr = useRef<XMLHttpRequest | null>(null);
   const uploadLock = useRef(false);
@@ -290,6 +291,23 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     const timer = setInterval(() => void tick(), 2000);
     return () => { controller.abort(); clearInterval(timer); };
   }, [parsing, scope]);
+
+  // 全局问答窗口点出处会带上 /?doc=<id>&page=<n>：列表就绪后就地打开对应资料页。
+  // 预览直接由 URL 推导，避免在 effect 里同步 setState；用户关闭后再记住不再自动打开。
+  const openDocParam = searchParams.get("doc");
+  const urlPreview = useMemo(() => {
+    if (!openDocParam || openDocParam === dismissedUrlDoc) return null;
+    const item = items.find((entry) => entry.id === openDocParam);
+    if (!item) return null;
+    const page = Number(searchParams.get("page") ?? "1");
+    return { document: item, page: Number.isInteger(page) && page >= 1 ? page : 1 };
+  }, [openDocParam, searchParams, items, dismissedUrlDoc]);
+  const shownPreview = preview ?? urlPreview;
+
+  function closePreview() {
+    setPreview(null);
+    if (openDocParam) setDismissedUrlDoc(openDocParam);
+  }
 
   async function quickSwitchMock(externalUserId: string) {
     if (!externalUserId) return;
@@ -495,12 +513,6 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     } finally {
       setTypeBusyId(null);
     }
-  }
-
-  function openCitation(citation: Citation) {
-    const item = items.find((entry) => entry.id === citation.documentId);
-    if (!item) { toast.error("该资料来源已不在列表中，无法打开；请刷新后重试。"); return; }
-    setPreview({ document: item, page: citation.pageNumber });
   }
 
   function toggleSort(key: SortKey) {
@@ -842,23 +854,18 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
           </CardContent>
         </Card>
 
-        <section className="flex flex-col gap-3" aria-labelledby="cross-qa-title">
-          <h2 id="cross-qa-title" className="text-base font-semibold">跨资料库提问 <span className="text-xs font-normal text-ink-muted">仅在当前身份有权查看且已解析的资料内取证</span></h2>
-          <QuestionPanel question={crossQuestion} onQuestionChange={setCrossQuestion} onJump={openCitation} />
-        </section>
-
         <details className="rounded-xl border border-border bg-card p-4" id="configuration">
           <summary className="cursor-pointer text-sm font-medium">本地保存需要哪些配置？</summary>
           <p className="mt-2 text-sm text-ink-muted">需要专用 PostgreSQL 数据库、获准安装的 pg 驱动、仓库外文件目录，以及服务端文件加密密钥。详细步骤见项目 README。</p>
           <p className="mt-1 text-sm text-ink-muted">服务不会自动建库或执行迁移。配置缺失时不保存文件，不调用外部 AI，也不会用示例资料代替真实结果。</p>
         </details>
 
-        {preview ? (
+        {shownPreview ? (
           <DocumentPreview
-            key={`${preview.document.id}-${preview.page}`}
-            document={preview.document}
-            initialPage={preview.page}
-            onClose={() => setPreview(null)}
+            key={`${shownPreview.document.id}-${shownPreview.page}`}
+            document={shownPreview.document}
+            initialPage={shownPreview.page}
+            onClose={closePreview}
           />
         ) : null}
 
@@ -886,11 +893,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
                 <Select
                   items={(Object.keys(CLASS_LABEL) as DocumentClassification[]).map((value) => ({ value, label: CLASS_LABEL[value] }))}
                   value={publishClass}
-                  onValueChange={(value) => {
-                    const next = value as DocumentClassification;
-                    setPublishClass(next);
-                    if (next === "restricted") setPublishExternal(false);
-                  }}
+                  onValueChange={(value) => setPublishClass(value as DocumentClassification)}
                 >
                   <SelectTrigger id="publish-class" className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>

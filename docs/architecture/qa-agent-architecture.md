@@ -4,7 +4,7 @@
 
 ## 当前实现
 
-`POST /api/query` 与 `POST /api/documents/[id]/query` 共用 [`QaService.ask`](../../src/modules/qa/service.ts)。请求为 JSON `{ question, history? }`，问题长度 1～200 字。`history` 是前端内存中的最近 8 条消息（不是 8 组问答），HTTP 层每条最多保留 1,000 字，提示词只取最后 4 条。服务端不持久化历史；当前没有独立的意图分类或追问改写模型调用，初次检索直接用本轮问题，作答模型可结合历史再取数。
+`POST /api/query` 与 `POST /api/documents/[id]/query` 共用 [`QaService.ask`](../../src/modules/qa/service.ts)。请求为 JSON `{ question, history? }`，问题长度 1～200 字。`history` 是最近 8 条消息（不是 8 组问答），HTTP 层每条最多保留 1,000 字，提示词只取最后 4 条。跨库提问由服务端按登录用户持久化历史（`eap.chat_messages`，跨刷新 / 关窗重开 / 切页恢复），请求体只传 `question`；单份资料提问的历史仍由前端内存维护，服务端不持久化。当前没有独立的意图分类或追问改写模型调用，初次检索直接用本轮问题，作答模型可结合历史再取数。
 
 ```mermaid
 flowchart LR

@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 
 // 门禁依赖请求上下文与数据库，这里直接放行，聚焦首页渲染内容。
 vi.mock("../modules/auth/guard", () => ({ requireActor: async () => null }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 async function renderHome() {
   const page = await import("./page");

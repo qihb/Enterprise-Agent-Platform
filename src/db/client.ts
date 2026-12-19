@@ -15,6 +15,7 @@ import { embeddingProvider } from "../modules/qa/embedding";
 import { llmProvider } from "../modules/qa/llm";
 import { QaService } from "../modules/qa/service";
 import { LEGACY_LOCAL_ACTOR, type DocumentAccessScope } from "./authz";
+import { PgChat } from "./chat-repository";
 import { readConfig } from "./config";
 import { PgParsing } from "./parsing-repository";
 import { PgQa } from "./qa-repository";
@@ -93,4 +94,10 @@ export async function qaService(actor?: ActorContext) {
     () => documents.list(),
     { externalEmbedding: config.embedding.provider === "api" },
   );
+}
+
+// 聊天记忆仓储：按登录用户隔离；HTTP 路由一律传入服务端校验后的真实 ActorContext。
+export async function chatRepository(actor?: ActorContext) {
+  const { pool } = await ensurePool();
+  return new PgChat(pool, actor?.userKey ?? LEGACY_LOCAL_ACTOR.userKey);
 }

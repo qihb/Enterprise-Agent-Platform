@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ChevronDown, Library, LogOut, Settings, ShieldCheck } from "lucide-react";
+import { ChevronDown, Library, LogOut, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -13,15 +13,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { QaWidget } from "../chat/qa-widget";
 
-export type ShellNavKey = "documents" | "permissions" | "settings";
+export type ShellNavKey = "documents" | "permissions";
 
 export type ShellUser = { name: string; meta: string };
 
 const NAV_ITEMS: { key: ShellNavKey; href: string; label: string; icon: ReactNode }[] = [
   { key: "documents", href: "/", label: "资料库", icon: <Library /> },
   { key: "permissions", href: "/admin/permissions", label: "权限配置", icon: <ShieldCheck /> },
-  { key: "settings", href: "/settings", label: "设置", icon: <Settings /> },
 ];
 
 // 统一应用外壳：左侧导航 + 顶栏（面包屑 / 当前用户 / 账号菜单）+ 内容区。
@@ -106,6 +106,8 @@ export function AppShell({ active, breadcrumb, user, showPermissions = true, top
           <div className="mx-auto w-full max-w-[1440px]">{children}</div>
         </div>
       </div>
+      {/* 全站问答窗口：仅在已登录时出现，资料库页与权限配置页都能用。 */}
+      {user ? <QaWidget /> : null}
     </div>
   );
 }
