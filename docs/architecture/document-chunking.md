@@ -1,6 +1,6 @@
 # 文档分块与索引 · 设计说明
 
-更新日期：2026-12-15。本文只讲正文发布后的分块与索引；问答编排见[统一问答架构](qa-agent-architecture.md)。
+更新日期：2026-12-26。本文只讲正文发布后的分块与索引；问答编排见[统一问答架构](qa-agent-architecture.md)。
 
 > 本文针对「`publish()` 之后卡住」的理解盲点，把那之后的全部加工彻底拆开。理解前提：`publish()` 完成即逐页密文正文已入 `eap.document_pages`。
 
@@ -230,9 +230,11 @@ aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
    - 有向量就必须有 model+version
 2. 先给每块生成密文（内存里）
 3. BEGIN
-   accessible(): SELECT ... FROM documents d JOIN document_acl a
-                  WHERE d.id=$1 AND d.owner_id='local-demo' AND d.status='stored'
-                    AND a.subject_id='local-demo' AND a.can_read
+   accessibleForWorker(): SELECT d.id FROM documents d
+                  WHERE d.id=$1 AND d.status='stored'
+                    AND EXISTS (SELECT 1 FROM document_acl a
+                                WHERE a.document_id=d.id AND a.subject_type='user'
+                                  AND a.subject_id=d.owner_id AND a.can_read AND a.revoked_at IS NULL)
                   FOR UPDATE OF d          ← 锁住文档行
    - 查不到 → return false（一个块都不写，也不报错！）
    - DELETE FROM eap.document_chunks WHERE document_id=$1   ← 整篇删旧块
@@ -297,7 +299,7 @@ aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
 | 现象 | 最可能原因 | 查什么（SQL/日志） | 怎么修 |
 |---|---|---|---|
 | `document_chunks` **0 行** | 解析未完成，或刚发布正文、索引尚未结束 | `SELECT status FROM eap.document_parse_jobs` | 检查任务状态；`partial` 也可能有可索引的文本页 |
-| `document_chunks` **0 行** | 归属/ACL 不符 → `accessible()` 返回 false（**静默**） | `SELECT owner_id,status FROM eap.documents`；`SELECT * FROM eap.document_acl` | owner 必须是 `local-demo`、status=`stored`、ACL 有 `can_read` |
+| `document_chunks` **0 行** | 归属/ACL 不符 → `accessibleForWorker()` 返回 false（**静默**） | `SELECT owner_id,status FROM eap.documents`；`SELECT * FROM eap.document_acl` | status 必须为 `stored`，且所有者本人有未撤销的 `can_read` ACL |
 | `document_chunks` **0 行** | 整页无文本（no_text） | `SELECT extraction_status FROM eap.document_pages` | 扫描件/图片 PDF 无文本层，属预期 |
 | `document_chunks` **0 行** | 索引未发布 | worker 日志 `分块索引未完成，逐页正文已保留。` | 核查迁移、权限、维度和块数；通用日志不附索引异常堆栈 |
 | 有块但 **embedding 全 NULL** | 嵌入失败 → 降级纯关键词 | 日志 `语义指纹生成失败，分块已按纯关键词索引。` | 查 `EMBEDDING_HOST` 可达性（被墙→`hf-mirror`）、模型是否已下载到 `cacheDir`、维度 |

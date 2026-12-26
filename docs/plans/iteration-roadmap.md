@@ -1,6 +1,6 @@
 # 企业 Agent 平台 · 增量开发计划
 
-更新日期：2026-12-18｜状态：阶段 1 已实现并自测通过，待用户验收；阶段 2–5 待确认
+更新日期：2026-12-26｜状态：阶段 1（企业身份与资料授权）及平台问答体验（多会话加密记忆、SSE 流式）已实现并自测通过，待用户验收；阶段 2–5 待确认
 
 **一句话**：员工用已有企业账号提问，既能查有效制度，也能查自己在 OA 或 ERP 中原本就能看到的业务状态。平台负责把两类依据讲清楚，不另建员工目录或业务权限体系。
 
@@ -18,12 +18,12 @@
 
 | 直接复用 | 这次只改什么 |
 | --- | --- |
-| PDF 上传、去重、加密保存、下载、删除 | 把固定身份换成登录用户；新增格式走同一条上传链路 |
+| PDF 上传、去重、加密保存、下载、删除 | 新增格式走同一条上传链路 |
 | 解析队列、进度、失败原因、PDF 对照预览 | 保留 PDF 流程；逐种接入解析器和定位方式 |
 | 单份/跨库问答、清单和统计、引用、统一编排 | 检索和工具沿用；补真实授权、其他格式引用和只读业务工具 |
 | 文档 ACL、问法回归、脱敏审计和调用计数 | 保留现有能力；补组织范围、外发判定和结果原因码 |
 
-目前是固定本机身份：列表和两路检索既检查所有者，也检查该身份的 ACL，因此**即使给同事加一条授权，也还不能直接共享**。现状见[系统架构](../architecture/overview.md)、[问答架构](../architecture/qa-agent-architecture.md)和[首版历史](2026-11-07-v1-engineering-compatibility.md)。
+企业身份与资料授权（阶段 1）已落地：固定本机身份已替换为可撤销登录会话，列表和两路检索按当前登录用户与部门授权实时过滤，支持私有上传、发布给部门、撤权与逐份外发开关。平台问答体验亦已扩展：跨库提问升级为服务端加密保存的多会话记忆，作答改为 SSE 流式且可停止，检索前做追问改写。现状见[系统架构](../architecture/overview.md)、[问答架构](../architecture/qa-agent-architecture.md)和[阶段 1 落地计划](2026-12-18-stage1-identity-and-authz.md)、[聊天上下文重构计划](2026-12-19-chat-context-best-practices.md)。
 
 ## 3. 实施顺序
 
@@ -97,10 +97,10 @@
 - [ ] 4. 更换正式身份、知识和业务来源，通过恢复演练后开放部门试点。结果：待办。
 - [ ] 5. 每批通过验收后扩大集团覆盖。结果：待办。
 
-**预计改动位置**：登录和管理入 [`src/app`](../../src/app)；权限改现有 [`repository.ts`](../../src/db/repository.ts)、[`parsing-repository.ts`](../../src/db/parsing-repository.ts) 和 [`qa-repository.ts`](../../src/db/qa-repository.ts)。格式扩展 [`src/adapters/parsing`](../../src/adapters/parsing) 与 [`src/views/documents`](../../src/views/documents)，业务接入 [`src/modules/agent`](../../src/modules/agent) 和 [`src/modules/qa/tools.ts`](../../src/modules/qa/tools.ts)。
+**预计改动位置**：登录与管理入 [`src/app`](../../src/app) 与 [`src/modules/auth`](../../src/modules/auth)；权限改现有 [`repository.ts`](../../src/db/repository.ts)、[`parsing-repository.ts`](../../src/db/parsing-repository.ts) 和 [`qa-repository.ts`](../../src/db/qa-repository.ts)。格式扩展 [`src/adapters/parsing`](../../src/adapters/parsing) 与 [`src/views/documents`](../../src/views/documents)，业务接入 [`src/modules/agent`](../../src/modules/agent) 和 [`src/modules/qa/tools.ts`](../../src/modules/qa/tools.ts)。
 
 **确认与验收**：先确认身份源、是否允许员工自助上传以及谁能发布部门资料；后续分别确认新格式依赖、正式数据、外发权限和部署。每项先写失败用例，再做最小实现并运行 `corepack pnpm test`、`corepack pnpm typecheck`、`corepack pnpm lint`；权限改动另验专用库及浏览器流程。项目负责人逐项签收，安全与正式数据由对应负责人复核。任一越权或高敏外发不通过。
 
 **对接前待确认**：企业身份负责人确认试点身份源、稳定标识及调岗/停用生效时限。业务系统负责人确认首个只读场景、员工凭证或可信代查方式、可展示字段和对账样本。报销是验收示例，不代表已选定 OA 产品或获准访问正式报销数据。
 
-**当前状态**：阶段 1（企业身份接入、分级上传授权、部门管理员管辖边界与外发合规拦截）已实现并完成 292 项自动化测试、真实库集成、生产构建与浏览器走查（详见[阶段 1 落地计划](2026-12-18-stage1-identity-and-authz.md)），待用户验收；阶段 2–5 尚未实施。继续使用[现行技术栈](../architecture/evolution-plan.md)；迁移须独立授权、限定专用库并设置 `ALLOW_DATABASE_MIGRATION=yes`，不擅自外发、接真实数据或提交代码。参见[协作规范](../../agent.md)。
+**当前状态**：阶段 1（企业身份接入、分级上传授权、部门管理员管辖边界与外发合规拦截）已实现并完成自动化测试、真实库集成、生产构建与浏览器走查（详见[阶段 1 落地计划](2026-12-18-stage1-identity-and-authz.md)）；平台问答体验扩展（全局多会话加密记忆、SSE 流式与停止、追问改写、逐份外发开关）已实现并同步架构文档（详见[聊天上下文重构计划](2026-12-19-chat-context-best-practices.md)），均待用户验收。迁移已应用 `001`–`014`（`eap_v1_local` 与 `eap_v1_test`）。阶段 2–5 尚未实施。继续使用[现行技术栈](../architecture/evolution-plan.md)；迁移须独立授权、限定专用库并设置 `ALLOW_DATABASE_MIGRATION=yes`，不擅自外发、接真实数据或提交代码。参见[协作规范](../../agent.md)。
