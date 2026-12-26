@@ -13,6 +13,8 @@ const hit = (chunkIndex: number, pageNumber: number, text: string) => ({
   textCipher: crypto.encrypt(text, { documentId, jobId, pageNumber, chunkIndex }),
 });
 const embedder = (embed = vi.fn(async () => [[0.1, 0.2]])) => ({ model: "m", version: "v", dimensions: 2, embed });
+// 大模型现在返回 CompletionResult；这里给一个最小可用桩，便于断言调用次数与收到的消息。
+const llm = (content: string) => ({ model: "m", complete: vi.fn(async () => ({ content, toolCalls: [], usage: null })) });
 const view = (filename: string): DocumentView => ({
   id: randomUUID(), filename, sizeBytes: 100, createdAt: "2026-12-13T00:00:00.000Z",
   status: "stored", cleanupPending: false, documentType: null,
@@ -54,24 +56,39 @@ describe("问答服务（统一入口）", () => {
   it("配置了模型时由一次归纳作答，不问「能力」", async () => {
     const { QaService } = await import(modulePath);
     const store = sink({ vectorHits: vi.fn(async () => []) });
-    const model = { model: "m", complete: vi.fn(async () => "根据资料 [1]，苹果。") };
+    const model = llm("根据资料 [1]，苹果。");
     const result = await new QaService(store, crypto, embedder(), model, noDocuments).ask({ question: "苹果是什么" });
     expect(model.complete).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ level: "l1", found: true, answer: "根据资料 [1]，苹果。", source: "agent.ask" });
     expect(store.recordQuery).toHaveBeenCalledWith(null, "agent.ask", { modelCalls: 1, toolCalls: 0, citations: 1 });
   });
 
-  it("带历史追问时把对话交给模型", async () => {
+  it("带历史追问时先改写为独立检索词，再把多轮历史交给模型", async () => {
     const { QaService } = await import(modulePath);
     const store = sink();
-    const model = { model: "m", complete: vi.fn(async () => "第二份是谢莺-前端工程师-4年.pdf。") };
-    await new QaService(store, crypto, embedder(), model, noDocuments).ask({
+    const model = llm("第二份是谢莺-前端工程师-4年.pdf。");
+    const fast = llm('{"query":"我有哪些资料的详情","newTopic":false}');
+    await new QaService(store, crypto, embedder(), model, noDocuments, { fastLlm: fast }).ask({
       question: "那第二份呢",
       history: [{ role: "user", content: "我有哪些资料" }, { role: "assistant", content: "共 4 份资料" }],
     });
-    const [messages] = (model.complete as ReturnType<typeof vi.fn>).mock.calls[0] as [{ content: string }[]];
-    expect(messages[1].content).toContain("最近对话：");
-    expect(messages[1].content).toContain("那第二份呢");
+    expect(fast.complete).toHaveBeenCalledTimes(1);
+    const [messages] = (model.complete as ReturnType<typeof vi.fn>).mock.calls[0] as [{ role: string; content: string }[]];
+    expect(messages.some((message) => message.content === "共 4 份资料")).toBe(true);
+    expect(messages[messages.length - 1].content).toContain("问题：那第二份呢");
+  });
+
+  it("判定切换到新话题时省略历史，轻装上阵", async () => {
+    const { QaService } = await import(modulePath);
+    const store = sink();
+    const model = llm("答。");
+    const fast = llm('{"query":"全新的问题","newTopic":true}');
+    await new QaService(store, crypto, embedder(), model, noDocuments, { fastLlm: fast }).ask({
+      question: "换个话题：今天天气",
+      history: [{ role: "assistant", content: "上一话题的回答" }],
+    });
+    const [messages] = (model.complete as ReturnType<typeof vi.fn>).mock.calls[0] as [{ role: string; content: string }[]];
+    expect(messages.some((message) => message.content === "上一话题的回答")).toBe(false);
   });
 
   it("单文档问答先确认可见性，不可见即按不存在处理且不检索", async () => {
@@ -132,7 +149,7 @@ describe("问答服务（统一入口）", () => {
     const { QaService } = await import(modulePath);
     const recordExternalBlocked = vi.fn(async () => undefined);
     const store = sink({ recordExternalBlocked });
-    const model = { model: "m", complete: vi.fn(async () => "绝不应被外发") };
+    const model = llm("绝不应被外发");
     const externalEmbed = vi.fn(async () => [[0.1, 0.2]]);
     const unapproved = { ...view("内部机密.pdf"), id: documentId, classification: "internal" as const, externalAllowed: false };
 
@@ -180,7 +197,7 @@ describe("问答服务（统一入口）", () => {
       vectorHits: vi.fn(async () => []),
       recordExternalBlocked,
     });
-    const model = { model: "m", complete: vi.fn(async () => "根据资料 [1]，上限 5000 元。") };
+    const model = llm("根据资料 [1]，上限 5000 元。");
     const approved = { ...view("公开手册.pdf"), id: approvedId, classification: "internal" as const, externalAllowed: true };
     const blocked = { ...view("内部机密.pdf"), id: blockedId, classification: "internal" as const, externalAllowed: false };
 

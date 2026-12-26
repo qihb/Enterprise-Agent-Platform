@@ -65,6 +65,10 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!chat.rows[0].table) {
       await client.query(await readFile(new URL("./migrations/013_chat_memory.sql", import.meta.url), "utf8"));
     }
+    const sessions = await client.query<{ table: string | null }>("SELECT to_regclass('eap.chat_sessions')::text AS table");
+    if (!sessions.rows[0].table) {
+      await client.query(await readFile(new URL("./migrations/014_chat_sessions_and_summaries.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -81,8 +85,9 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
       "SELECT tablename FROM pg_tables WHERE schemaname = 'eap' ORDER BY tablename",
     );
     expect(rows.map((row) => row.tablename)).toEqual([
-      "audit_events", "auth_sessions", "chat_messages", "document_acl", "document_chunks",
-      "document_pages", "document_parse_jobs", "documents", "upload_permissions", "user_platform_roles",
+      "audit_events", "auth_sessions", "chat_messages", "chat_sessions", "chat_summaries",
+      "document_acl", "document_chunks", "document_pages", "document_parse_jobs", "documents",
+      "upload_permissions", "user_platform_roles",
     ]);
   });
   it("默认已保存、私有、未外发、无需清理，具有生命周期时间戳", async () => {
@@ -251,5 +256,41 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
       has_table_privilege('eap_v1_app','eap.upload_permissions','SELECT,INSERT,UPDATE') AS upload_rw,
       has_table_privilege('eap_v1_app','eap.user_platform_roles','SELECT,INSERT,UPDATE,DELETE') AS role_rw`);
     expect(rows[0]).toEqual({ sess_rw: true, sess_del: false, upload_rw: true, role_rw: true });
+  });
+  it("会话表可维护活跃时间与标题，消息与摘要严格只追加", async () => {
+    const { rows } = await client.query(`SELECT
+      has_table_privilege('eap_v1_app','eap.chat_sessions','SELECT,INSERT,UPDATE,DELETE') AS sess_rw,
+      has_table_privilege('eap_v1_app','eap.chat_messages','SELECT,INSERT,DELETE') AS msg_append,
+      has_table_privilege('eap_v1_app','eap.chat_messages','UPDATE') AS msg_mutate,
+      has_table_privilege('eap_v1_app','eap.chat_summaries','SELECT,INSERT,DELETE') AS sum_append,
+      has_table_privilege('eap_v1_app','eap.chat_summaries','UPDATE') AS sum_mutate`);
+    expect(rows[0]).toEqual({ sess_rw: true, msg_append: true, msg_mutate: false, sum_append: true, sum_mutate: false });
+  });
+  it("消息与会话级联、正文密文与非空约束生效", async () => {
+    const sessionId = randomUUID();
+    await client.query("INSERT INTO eap.chat_sessions (id,user_key,title_cipher) VALUES ($1,'local-demo',$2)",
+      [sessionId, Buffer.alloc(30)]);
+    await client.query("SAVEPOINT blank_key");
+    await expect(client.query("INSERT INTO eap.chat_sessions (id,user_key) VALUES ($1,'')", [randomUUID()]))
+      .rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT blank_key");
+    // 新写入只写密文、content 留空。
+    await client.query(`INSERT INTO eap.chat_messages
+      (id,user_key,session_id,role,content_cipher) VALUES ($1,'local-demo',$2,'user',$3)`,
+    [randomUUID(), sessionId, Buffer.alloc(30)]);
+    // 正文与密文同时缺失被拒绝。
+    await client.query("SAVEPOINT no_body");
+    await expect(client.query(`INSERT INTO eap.chat_messages
+      (id,user_key,session_id,role) VALUES ($1,'local-demo',$2,'user')`, [randomUUID(), sessionId]))
+      .rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT no_body");
+    // 删除会话级联删除消息与摘要。
+    await client.query("INSERT INTO eap.chat_summaries (id,user_key,session_id,through_message_id,summary_cipher,message_count) VALUES ($1,'local-demo',$2,$3,$4,3)",
+      [randomUUID(), sessionId, randomUUID(), Buffer.alloc(30)]);
+    await client.query("DELETE FROM eap.chat_sessions WHERE id = $1", [sessionId]);
+    const left = await client.query<{ messages: string; summaries: string }>(
+      `SELECT (SELECT count(*) FROM eap.chat_messages WHERE session_id = $1)::text AS messages,
+        (SELECT count(*) FROM eap.chat_summaries WHERE session_id = $1)::text AS summaries`, [sessionId]);
+    expect(left.rows[0]).toEqual({ messages: "0", summaries: "0" });
   });
 });

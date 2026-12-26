@@ -12,7 +12,7 @@ import { PageCrypto } from "../modules/parsing/crypto";
 import { ParsingService } from "../modules/parsing/service";
 import { ChunkCrypto } from "../modules/qa/crypto";
 import { embeddingProvider } from "../modules/qa/embedding";
-import { llmProvider } from "../modules/qa/llm";
+import { fastLlmProvider, llmProvider } from "../modules/qa/llm";
 import { QaService } from "../modules/qa/service";
 import { LEGACY_LOCAL_ACTOR, type DocumentAccessScope } from "./authz";
 import { PgChat } from "./chat-repository";
@@ -92,12 +92,12 @@ export async function qaService(actor?: ActorContext) {
     embeddingProvider(config.embedding),
     llmProvider(config.llm),
     () => documents.list(),
-    { externalEmbedding: config.embedding.provider === "api" },
+    { externalEmbedding: config.embedding.provider === "api", fastLlm: fastLlmProvider(config.llm) },
   );
 }
 
 // 聊天记忆仓储：按登录用户隔离；HTTP 路由一律传入服务端校验后的真实 ActorContext。
 export async function chatRepository(actor?: ActorContext) {
-  const { pool } = await ensurePool();
-  return new PgChat(pool, actor?.userKey ?? LEGACY_LOCAL_ACTOR.userKey);
+  const { config, pool } = await ensurePool();
+  return new PgChat(pool, actor?.userKey ?? LEGACY_LOCAL_ACTOR.userKey, config.encryptionKey);
 }

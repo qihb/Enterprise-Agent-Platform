@@ -61,14 +61,20 @@ describe("服务端数据库与存储配置", () => {
   it("默认使用 DeepSeek 外部接口，密钥留空即视为未启用", async () => {
     const { readConfig } = await import(modulePath);
     const { llm } = readConfig(valid);
-    expect(llm).toEqual({ baseUrl: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "" });
+    expect(llm).toEqual({ baseUrl: "https://api.deepseek.com", model: "deepseek-chat", fastModel: "deepseek-chat", apiKey: "" });
   });
 
   it("接受 DeepSeek 覆盖配置并去掉多余斜杠", async () => {
     const { readConfig } = await import(modulePath);
     const { llm } = readConfig({ ...valid,
       DEEPSEEK_BASE_URL: "https://api.deepseek.com/v1/", DEEPSEEK_MODEL: "deepseek-reasoner", DEEPSEEK_API_KEY: "  sk-test  " });
-    expect(llm).toEqual({ baseUrl: "https://api.deepseek.com/v1", model: "deepseek-reasoner", apiKey: "sk-test" });
+    expect(llm).toEqual({ baseUrl: "https://api.deepseek.com/v1", model: "deepseek-reasoner", fastModel: "deepseek-reasoner", apiKey: "sk-test" });
+  });
+
+  it("可单独指定轻任务模型，留空则回落主模型", async () => {
+    const { readConfig } = await import(modulePath);
+    const { llm } = readConfig({ ...valid, DEEPSEEK_MODEL: "deepseek-reasoner", LLM_FAST_MODEL: "deepseek-chat" });
+    expect(llm).toMatchObject({ model: "deepseek-reasoner", fastModel: "deepseek-chat" });
   });
 
   it.each([

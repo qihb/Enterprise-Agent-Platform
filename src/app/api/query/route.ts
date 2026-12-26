@@ -1,23 +1,68 @@
 import { chatRepository, qaService } from "../../../db/client";
+import type { PgChat } from "../../../db/chat-repository";
+import type { AgentResult } from "../../../modules/agent/types";
 import { requireActor } from "../../../modules/auth/http";
+import { DocumentError } from "../../../modules/documents/errors";
 import { authorize, failure, json } from "../../../modules/documents/http";
-import { HISTORY_MAX_TURNS, historyFrom, questionFrom } from "../../../modules/qa/http";
+import { HISTORY_MAX_TURNS, questionFrom, streamAnswer, turnsFromMessages, wantsStream } from "../../../modules/qa/http";
+import type { QaService } from "../../../modules/qa/service";
+import { SUMMARIZE_THRESHOLD } from "../../../modules/qa/summary";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// 跨资料库提问：历史以服务端记忆为准（按登录用户读取最近若干轮），请求体只需 question。
-// 问答口径、逐份外发判定与审计完全不变；问答成功后把本轮问答追加进该用户的记忆。
+// 会话滚动摘要：摘要点之后未压缩消息超过阈值时，后台压缩为下一条摘要并加密追加落库。
+async function rollSummary(chat: PgChat, service: QaService, sessionId: string) {
+  const pending = await chat.uncompressedMessages(sessionId);
+  if (pending.length <= SUMMARIZE_THRESHOLD) return;
+  const summary = await service.rollingSummary({ history: turnsFromMessages(pending, pending.length) });
+  if (!summary) return;
+  await chat.appendSummary({
+    sessionId, throughMessageId: pending[pending.length - 1]!.id, messageCount: pending.length, summary,
+  });
+}
+
+// 落库本轮问答，并异步触发滚动摘要；摘要失败不影响已生成回答。
+async function remember(chat: PgChat, service: QaService, sessionId: string, question: string, result: AgentResult) {
+  await chat.appendRound(sessionId, { question, answer: result.answer ?? "", citations: result.citations });
+  void rollSummary(chat, service, sessionId).catch(() => {});
+}
+
+// 跨资料库提问：按会话隔离上下文（历史 + 滚动摘要），默认返回 JSON，Accept: text/event-stream 时返回 SSE。
+// 未传 sessionId 时自动新建会话并在标题写首问；问答成功后追加本轮记忆。
 export async function POST(request: Request) {
   try {
     authorize(request, true);
-    const { question } = await questionFrom(request);
+    const body = await questionFrom(request);
     const actor = await requireActor(request);
     const chat = await chatRepository(actor);
-    const history = historyFrom(await chat.recent(HISTORY_MAX_TURNS));
-    const result = await (await qaService(actor)).ask({ question, history });
-    await chat.appendRound({ question, answer: result.answer ?? "", citations: result.citations });
-    return json(result);
+    const service = await qaService(actor);
+
+    // 定位会话：传入则校验归属，未传则新建空白会话。
+    let sessionId: string;
+    if (body.sessionId) {
+      const session = await chat.findSession(body.sessionId);
+      if (!session) throw new DocumentError("not_found");
+      sessionId = session.id;
+    } else {
+      sessionId = (await chat.createSession(null)).id;
+    }
+
+    const history = turnsFromMessages(await chat.recent(sessionId, HISTORY_MAX_TURNS), HISTORY_MAX_TURNS);
+    const summary = (await chat.latestSummary(sessionId))?.summary ?? null;
+    const ask = { question: body.question, history, summary };
+
+    if (!wantsStream(request)) {
+      const result = await service.ask(ask);
+      await remember(chat, service, sessionId, body.question, result);
+      return json({ ...result, sessionId });
+    }
+
+    return streamAnswer(request, async (sink) => {
+      const result = await service.ask({ ...ask, signal: sink.signal, onDelta: sink.onDelta, onStatus: sink.onStatus });
+      try { await remember(chat, service, sessionId, body.question, result); } catch { /* 记忆落库失败不影响已生成回答 */ }
+      return { ...result, sessionId };
+    });
   } catch (error) {
     return failure(error);
   }

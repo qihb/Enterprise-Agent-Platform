@@ -66,9 +66,14 @@ describe("跨库问答请求", () => {
     const { askQuestion } = await import("./qa-panel");
     const calls: string[] = [];
     const original = globalThis.fetch;
+    // 问答接口已改为 SSE 流式：返回一帧 done，携带最终答案。
+    const sse = () => new Response(
+      `event: done\ndata: ${JSON.stringify({ level: "l0", found: false, answer: null, citations: [] })}\n\n`,
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
     globalThis.fetch = ((input: RequestInfo | URL) => {
       calls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-      return Promise.resolve(Response.json({ level: "l0", found: false, answer: null, citations: [] }));
+      return Promise.resolve(sse());
     }) as typeof fetch;
     try {
       await askQuestion({ question: "体检" });

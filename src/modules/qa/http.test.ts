@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { HISTORY_MAX_TURNS, historyFrom, questionFrom } from "./http";
+import { HISTORY_MAX_TURNS, historyFrom, questionFrom, wantsStream } from "./http";
 
 const request = (body: string, type = "application/json") => new Request("http://127.0.0.1:3000/api/query", {
   method: "POST", headers: { "content-type": type }, body,
@@ -27,8 +28,20 @@ describe("问答请求解析", () => {
 
   it("history 缺省或非数组时视为空", async () => {
     expect(await questionFrom(request(JSON.stringify({ question: "苹果" }))))
-      .toEqual({ question: "苹果", history: [] });
+      .toEqual({ question: "苹果", history: [], sessionId: null });
     expect((await questionFrom(request(JSON.stringify({ question: "苹果", history: "x" })))).history).toEqual([]);
+  });
+
+  it("携带合法 sessionId 时保留，非法或缺失按未指定处理", async () => {
+    const id = randomUUID();
+    expect((await questionFrom(request(JSON.stringify({ question: "苹果", sessionId: id })))).sessionId).toBe(id);
+    expect((await questionFrom(request(JSON.stringify({ question: "苹果", sessionId: "not-a-uuid" })))).sessionId).toBeNull();
+  });
+
+  it("Accept: text/event-stream 时判定为流式", () => {
+    const stream = new Request("http://127.0.0.1:3000/api/query", { method: "POST", headers: { accept: "text/event-stream" } });
+    expect(wantsStream(stream)).toBe(true);
+    expect(wantsStream(request("{}"))).toBe(false);
   });
 });
 

@@ -1,6 +1,7 @@
+import type { ToolDefinition } from "../../adapters/llm/types";
 import type { DocumentView } from "../documents/types";
 import { parseLabel } from "../parsing/labels";
-import { documentMetaLine, TOOL_SENTINEL, type ToolSpec } from "./policy";
+import { documentMetaLine } from "./policy";
 import type { RetrievedChunk } from "./retrieval";
 
 // 有界取数：一次提问最多让模型再取数两轮，避免无休止调用。
@@ -10,16 +11,31 @@ export const TOOL_SNIPPET_MAX_CHARS = 200;
 export const TOOL_READ_MAX_CHARS = 1200;
 
 export type ToolArgs = Record<string, unknown>;
-export type ToolCall = { name: string; args: ToolArgs };
+// 原生协议下的取数请求：由 assistant.tool_calls 提供 id / name / 参数 JSON 串。
+export type ToolRequest = { id: string; name: string; arguments: string };
 
 // 工具只依赖三类数据能力：列清单、检索片段、读某一页。全部只返回数据，不产出成品答案。
+// 名称需满足 OpenAI function 命名规则（[a-zA-Z0-9_-]{1,64}），故用下划线而非点号。
 export type ToolDeps = {
   listDocuments: () => Promise<DocumentView[]>;
   search: (input: { query: string; filename?: string }) => Promise<RetrievedChunk[]>;
   read: (input: { documentId: string; pageNumber: number }) => Promise<string | null>;
 };
 
-export type Tool = ToolSpec & { run: (args: ToolArgs) => Promise<string> };
+export type Tool = {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  run: (args: ToolArgs) => Promise<string>;
+};
+
+// 声明为 OpenAI 原生 tools 参数；实现细节（SQL / 加密）不进提示。
+export function toolDefinitions(tools: readonly Tool[]): ToolDefinition[] {
+  return tools.map((tool) => ({
+    type: "function" as const,
+    function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+  }));
+}
 
 function clamp(text: string, max: number) {
   const chars = [...text];
@@ -47,9 +63,13 @@ export function resolveDocument(documents: readonly DocumentView[], filename: st
 export function createTools(deps: ToolDeps): Tool[] {
   return [
     {
-      name: "documents.list",
+      name: "documents_list",
       description: "列出可见资料的元数据（文件名 / 类型 / 解析状态 / 页数），可选按类型过滤",
-      args: '{ "type"?: string }',
+      parameters: {
+        type: "object",
+        properties: { type: { type: "string", description: "按资料类型过滤，可省略" } },
+        additionalProperties: false,
+      },
       async run(args) {
         const documents = await deps.listDocuments();
         const type = text(args.type, 16);
@@ -59,9 +79,17 @@ export function createTools(deps: ToolDeps): Tool[] {
       },
     },
     {
-      name: "documents.search",
+      name: "documents_search",
       description: "按关键词检索正文，返回命中片段（文件名 + 页码 + 片段），可用 filename 限定某一份资料",
-      args: '{ "query": string, "filename"?: string }',
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "检索关键词或问题" },
+          filename: { type: "string", description: "限定某一份资料的文件名，可省略" },
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
       async run(args) {
         const query = text(args.query, TOOL_QUERY_MAX_CHARS);
         if (!query) return "参数缺少 query。";
@@ -72,9 +100,17 @@ export function createTools(deps: ToolDeps): Tool[] {
       },
     },
     {
-      name: "documents.read",
+      name: "documents_read",
       description: "读取某一份资料某一页的正文（需已知文件名与页码），只返回该页文本的一部分",
-      args: '{ "filename": string, "pageNumber": number }',
+      parameters: {
+        type: "object",
+        properties: {
+          filename: { type: "string", description: "资料文件名" },
+          pageNumber: { type: "integer", minimum: 1, maximum: 200, description: "页码" },
+        },
+        required: ["filename", "pageNumber"],
+        additionalProperties: false,
+      },
       async run(args) {
         const filename = text(args.filename, TOOL_QUERY_MAX_CHARS);
         const pageNumber = Number(args.pageNumber);
@@ -87,9 +123,14 @@ export function createTools(deps: ToolDeps): Tool[] {
       },
     },
     {
-      name: "documents.aggregate",
+      name: "documents_aggregate",
       description: "按维度统计资料数量，groupBy 取 type（资料类型）或 parseStatus（解析状态）",
-      args: '{ "groupBy": "type" | "parseStatus" }',
+      parameters: {
+        type: "object",
+        properties: { groupBy: { type: "string", enum: ["type", "parseStatus"], description: "统计维度" } },
+        required: ["groupBy"],
+        additionalProperties: false,
+      },
       async run(args) {
         const documents = await deps.listDocuments();
         const byStatus = args.groupBy === "parseStatus";
@@ -105,28 +146,21 @@ export function createTools(deps: ToolDeps): Tool[] {
   ];
 }
 
-// 解析模型的取数请求：整条回复以标记开头且其后是合法 JSON 才认为是一次取数。
-export function parseToolCall(answer: string | null): ToolCall | null {
-  if (!answer) return null;
-  const line = answer.trim();
-  if (!line.startsWith(TOOL_SENTINEL)) return null;
-  try {
-    const parsed = JSON.parse(line.slice(TOOL_SENTINEL.length).trim()) as { name?: unknown; args?: unknown };
-    if (typeof parsed.name !== "string") return null;
-    const args = parsed.args && typeof parsed.args === "object" && !Array.isArray(parsed.args) ? parsed.args as ToolArgs : {};
-    return { name: parsed.name, args };
-  } catch {
-    return null;
+// 执行一次原生取数：解析参数 JSON（容错），未知工具或异常都收敛为一段说明文本，绝不让取数打断整轮问答。
+export async function runToolCall(tools: readonly Tool[], request: ToolRequest): Promise<string> {
+  const tool = tools.find((item) => item.name === request.name);
+  if (!tool) return `没有名为 ${request.name} 的工具。`;
+  let args: ToolArgs = {};
+  const raw = request.arguments.trim();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed as ToolArgs;
+    } catch { args = {}; }
   }
-}
-
-// 执行一次取数：未知工具或工具异常都收敛为一段说明文本，绝不让工具错误打断整轮问答。
-export async function executeTool(tools: readonly Tool[], call: ToolCall): Promise<string> {
-  const tool = tools.find((item) => item.name === call.name);
-  if (!tool) return `没有名为 ${call.name} 的工具。`;
   try {
-    return await tool.run(call.args);
+    return await tool.run(args);
   } catch {
-    return `工具 ${call.name} 执行失败。`;
+    return `工具 ${request.name} 执行失败。`;
   }
 }

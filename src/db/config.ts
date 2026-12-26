@@ -14,9 +14,11 @@ export type EmbeddingConfig = {
 };
 
 // 生成（L1）用的外部大模型，OpenAI 兼容；密钥留空即视为未启用，不影响其余功能。
+// fastModel 供追问改写与滚动摘要等轻任务复用（未单独配置时回落到主模型）。
 export type LlmConfig = {
   baseUrl: string;
   model: string;
+  fastModel: string;
   apiKey: string;
 };
 
@@ -80,9 +82,13 @@ export function embeddingConfig(env: Record<string, string | undefined> = proces
 export function llmConfig(env: Record<string, string | undefined> = process.env): LlmConfig {
   const model = env.DEEPSEEK_MODEL?.trim() || "deepseek-chat";
   if (!model || model.length > 200 || /\s/.test(model)) throw new DocumentError("not_configured");
+  // 轻任务模型可选：留空即复用主模型，便于按需切到更便宜的模型。
+  const fastModel = env.LLM_FAST_MODEL?.trim() || model;
+  if (!fastModel || fastModel.length > 200 || /\s/.test(fastModel)) throw new DocumentError("not_configured");
   return {
     baseUrl: httpUrl(env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com"),
     model,
+    fastModel,
     apiKey: env.DEEPSEEK_API_KEY?.trim() ?? "",
   };
 }

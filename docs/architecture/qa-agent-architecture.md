@@ -1,50 +1,57 @@
 # 资料问答 Agent · 统一编排
 
-更新日期：2026-12-15。下文「当前实现」以代码为准；旧架构提案折叠保留，不作为运行或验收说明。
+更新日期：2026-12-26。下文「当前实现」以代码为准；旧架构提案折叠保留，不作为运行或验收说明。
 
 ## 当前实现
 
-`POST /api/query` 与 `POST /api/documents/[id]/query` 共用 [`QaService.ask`](../../src/modules/qa/service.ts)。请求为 JSON `{ question, history? }`，问题长度 1～200 字。`history` 是最近 8 条消息（不是 8 组问答），HTTP 层每条最多保留 1,000 字，提示词只取最后 4 条。跨库提问由服务端按登录用户持久化历史（`eap.chat_messages`，跨刷新 / 关窗重开 / 切页恢复），请求体只传 `question`；单份资料提问的历史仍由前端内存维护，服务端不持久化。当前没有独立的意图分类或追问改写模型调用，初次检索直接用本轮问题，作答模型可结合历史再取数。
+`POST /api/query` 与 `POST /api/documents/[id]/query` 共用 [`QaService.ask`](../../src/modules/qa/service.ts)。请求为 JSON `{ question, history?, sessionId? }`，问题长度 1～200 字。带 `Accept: text/event-stream` 时返回 SSE 事件流（`status` / `delta` / `done` / `error`），支持客户端断开时中止上游模型请求；默认仍兼容原 JSON 返回。
+
+跨库提问升级为**多会话**模式：服务端按登录用户维护多条独立会话（`eap.chat_sessions`），会话标题、消息正文与滚动摘要统一用 [`chat-crypto.ts`](../../src/modules/qa/chat-crypto.ts)（复用 `DOCUMENT_ENCRYPTION_KEY`，AES-256-GCM，AAD 绑定 `user_key + session_id + id`）加密落库（`content_cipher` / `summary_cipher`），读取层兼容存量明文行。`POST /api/query` 支持携带可选 `sessionId` 续聊，未传时自动新建会话并以首问前 30 字为加密标题；`GET/POST /api/chat/sessions` 与 `DELETE /api/chat/sessions/[id]` 提供列表、新建与单条删除，`GET/DELETE /api/chat/messages?sessionId=` 按会话拉取或清空。单份资料提问的历史仍由前端内存维护，服务端不持久化。
+
+发往外部模型的消息改为「稳定前缀在前、动态内容在后」的标准多轮结构：由 [`context-budget.ts`](../../src/modules/qa/context-budget.ts) 按分槽 Token 预算装配固定 `system`（作答口径 + 输出精简）→ 该会话滚动摘要（若有）→ 原生 `user / assistant` 交替历史（切换新话题则省略）→ 本轮 `user`（清单 + 裁剪后的检索片段 + 当前问题）。固定前缀稳定以命中模型前缀缓存。检索前由 [`rewrite.ts`](../../src/modules/qa/rewrite.ts) 用轻量模型（`LLM_FAST_MODEL`，未配置回落主模型，`max_tokens: 150`）把含代词的追问改写成独立检索词并判断是否切换新话题；失败或超时回退原问题。可见资料超过阈值（默认 30 份）时清单降级为一行汇总，引导模型按需查清单。
 
 ```mermaid
 flowchart LR
-    A["单份 / 跨库问答"] --> B["QaService：校验和限定范围"]
-    B --> C["编排：可见资料清单 + Top 5 正文"]
-    C --> D["作答层：L0 清单和片段 / L1 模型归纳"]
-    D -->|"最多 2 次"| T["只读取数工具"]
+    A["单份 / 跨库问答"] --> B["QaService：鉴权、定位会话、权限过滤"]
+    B --> R["追问改写与话题门控"]
+    R --> C["上下文预算装配：固定前缀 + 历史 + 本轮"]
+    C --> D["作答层：L0 清单和片段 / L1 模型流式归纳"]
+    D -->|"最多 2 轮，原生 tool_calls"| T["只读取数工具"]
     T --> D
-    D --> E["结构化结果 + 问答审计"]
+    D --> E["结构化结果（SSE 流式）+ 加密落库 + 审计"]
+    E --> S["按会话异步滚动摘要"]
 ```
 
 | 环节 | 当前行为 |
 | --- | --- |
-| 初始上下文 | 可见资料每份一行元数据（文件名、类型、解析状态、页数或失败原因），加最多 5 个正文分块；初始清单不分页，成本随文件数增长 |
+| 初始上下文 | 固定 `system` + 该会话滚动摘要 + 原生多轮历史 + 本轮 `user`（可见资料清单 + 按预算裁剪的 Top-K 正文分块 + 当前问题）；清单超过 30 份降级为一行汇总，成本有上限 |
 | 召回 | `pg_trgm` 的 `word_similarity`、`similarity` 与 pgvector 余弦距离各取最多 20 条；RRF (`k=60`) 融合后在有限候选上做词元覆盖率重排，无独立重排模型、中文全文引擎或关键词硬阈值 |
 | L0 | 没配置作答模型，或达到取数上限还在请求工具时，返回清单与初始片段；无资料、无片段才返回空。L0 不判定语义相关性 |
-| L1 | 有材料且配置模型时使用 [`policy.ts`](../../src/modules/qa/policy.ts) 统一作答，可在一次初答后最多再调用两次工具并归纳。实际模型异常返回 `503 llm_failed`，不自动退回 L0 |
-| 响应 | `level`、`found`、`answer`、`citations`、`localCitations`、`reason`，并带 `source: "agent.ask"` 与 `stats`。编排实际使用 `found/no_match`；没有把所有预留原因码都接入，越权单份资料仍以 HTTP `404` 表达 |
+| L1 | 有材料且配置模型时使用 [`policy.ts`](../../src/modules/qa/policy.ts) 统一作答，可在一次初答后最多再调用两轮工具（原生 `tool_calls` → `assistant(tool_calls)` + `tool(result)` 增量追加）并归纳；输出 `max_tokens` 默认 1024 且流式逐字返回。实际模型异常返回 `503 llm_failed`，不自动退回 L0 |
+| 记忆与摘要 | 按会话隔离记忆；摘要点之后未压缩消息超过 8 条时，响应完成后用轻量模型异步压缩为下一条滚动摘要并加密追加落库（[`summary.ts`](../../src/modules/qa/summary.ts)），长聊上下文大小保持恒定 |
+| 响应 | `level`、`found`、`answer`、`citations`、`localCitations`、`reason`，并带 `source: "agent.ask"`、`sessionId` 与 `stats`。越权单份资料仍以 HTTP `404` 表达 |
 | 引用 | 结构化引用来自初次召回，含文件名、页码、块序号及最多 300 字的摘要。未获准外发资料的命中片段单独放在 `localCitations`，只本地展示、不进模型上下文。工具追加数据目前不会补进结构化引用；引用条数不是引用准确性的证明 |
 
 当前是非问句提示要求在资料未提及时给出带限定语的判断；开放问句则说明资料未提及。检索未召回不等于资料一定没写，资料缺证也不等于现实中没有。`found` 表示返回了回答，不表示答案已被独立验证，模型给出缺证说明也可能是 `found: true`。
 
 ## 取数工具
 
-工具定义在 [`tools.ts`](../../src/modules/qa/tools.ts)，通过内部 `[[tool]]` 文本协议解析，不是对外 MCP 或 OpenAI 原生 function calling。工具只返回数据。
+工具定义在 [`tools.ts`](../../src/modules/qa/tools.ts)，采用 OpenAI 原生 `tools / tool_calls / tool` 协议（`toolDefinitions` 声明、`runToolCall` 执行），不是内部文本标记，也不是对外 MCP。工具只返回数据。
 
 | 工具 | 当前能力 |
 | --- | --- |
-| `documents.list` | 列出可见资料，可按受控类型过滤 |
-| `documents.search` | 混合检索正文，可按文件名缩小范围；工具结果限制片段长度 |
-| `documents.read` | 按文件名和页码读取分块拼接文本，不直接读逐页正文表；返回有长度上限的文本 |
-| `documents.aggregate` | 按资料类型或解析状态统计数量，不是通用查询工具 |
+| `documents_list` | 列出可见资料，可按受控类型过滤 |
+| `documents_search` | 混合检索正文，可按文件名缩小范围；工具结果限制片段长度 |
+| `documents_read` | 按文件名和页码读取分块拼接文本，不直接读逐页正文表；返回有长度上限的文本 |
+| `documents_aggregate` | 按资料类型或解析状态统计数量，不是通用查询工具 |
 
 单份请求的工具清单限于该文档，召回和页级读取还会在 SQL 层核对所属人、ACL 与存储状态。类型来自受控枚举，worker 解析后尝试按文件名打标，页面可以通过 `PATCH` 修改类型。
 
 ## 评测与外发
 
 - [`fixtures.ts`](../../src/modules/qa/fixtures.ts) 和 [`eval.ts`](../../src/modules/qa/eval.ts) 提供问法回归样本及启发式评分。覆盖率、准确率、引用准确率、幻觉率和需澄清率用于对比回归；其中「引用准确率」目前只检查需引用的回答是否带引用，不核对页码或证据是否支持结论。
-- [`qa-repository.ts`](../../src/db/qa-repository.ts) 记录 `document.queried`，含身份、范围、`capability` 和 `metrics`（`modelCalls/toolCalls/citations`）；不写问题、答案、历史或片段明文，也不落库响应 `reason`。计数不是 token 数、延迟或账单，且不包含 Embedding 调用。
-- 启用外部作答模型可发送问题、历史、资料元数据、片段及取数结果；外部 Embedding 也可发送索引正文和查询。外发按资料逐份审批：获准外发（`external_allowed = true` 且非 `restricted`）的资料正文照常交给模型，未获准外发资料的正文一律不进模型上下文（工具取数同样拒绝），命中的片段改为本地展示并给出打开资料的链接，仅其元数据随清单外发并标注；范围内只要有至少一份获准资料即启用模型，全不获准才整次降级为本地切片匹配；解析失败或未提取到正文的资料不参与该判定。许可是独立开关，与共享范围解耦。MCP、企业身份、模型成本配额和大库上下文预算仍不是当前功能。
+- [`qa-repository.ts`](../../src/db/qa-repository.ts) 记录 `document.queried`，含身份、范围、`capability` 和 `metrics`（`modelCalls/toolCalls/citations/promptTokens/completionTokens/cachedTokens`）；真实 Token 用量含模型返回的 `usage` 与前缀缓存命中 `cached_tokens`。不写问题、答案、历史或片段明文，也不落库响应 `reason`。
+- 启用外部作答模型可发送问题、历史、资料元数据、片段及取数结果；外部 Embedding 也可发送索引正文和查询。外发按资料逐份审批：获准外发（`external_allowed = true` 且非 `restricted`）的资料正文照常交给模型，未获准外发资料的正文一律不进模型上下文（工具取数同样拒绝），命中的片段改为本地展示并给出打开资料的链接，仅其元数据随清单外发并标注；范围内只要有至少一份获准资料即启用模型，全不获准才整次降级为本地切片匹配；解析失败或未提取到正文的资料不参与该判定。发往模型前还会**二次过滤历史**（[`filterHistoryByPermissions`](../../src/modules/qa/context-budget.ts)）：引用到当前受限或未获准外发资料的旧轮次正文不再随历史外发。许可是独立开关，与共享范围解耦。
 
 详见[系统架构](overview.md)、[分块与索引](document-chunking.md)和[交付记录](../plans/iteration-roadmap.md)。
 

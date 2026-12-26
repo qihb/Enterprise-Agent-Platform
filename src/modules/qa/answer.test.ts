@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { DocumentView } from "../documents/types";
+import type { RetrievedChunk } from "./retrieval";
 
-const modulePath = "./answer";
+const answerPath = "./answer";
 const policyPath = "./policy";
-const chunk = (score: number, pageNumber = 1, text = "正文片段") => ({
+const budgetPath = "./context-budget";
+const chunk = (score: number, pageNumber = 1, text = "正文片段"): RetrievedChunk => ({
   documentId: "d1", filename: "手册.pdf", pageNumber, chunkIndex: 0, score, text,
 });
 const view = (filename: string, extra: Partial<DocumentView> = {}): DocumentView => ({
@@ -12,7 +14,6 @@ const view = (filename: string, extra: Partial<DocumentView> = {}): DocumentView
   status: "stored", cleanupPending: false, documentType: null,
   parseStatus: "succeeded", parseProgress: 2, parseTotal: 2, parseError: null, ...extra,
 });
-const llm = (content: string) => ({ model: "m", complete: vi.fn(async () => content) });
 
 describe("统一作答口径", () => {
   it("系统提示写明是非给结论、开放如实说缺，都不得编造", async () => {
@@ -34,15 +35,22 @@ describe("统一作答口径", () => {
     expect(text).toContain("- 最简单的图形与最复杂的信息.pdf · 解析失败（共 213 页，超过 200 页上限。）");
   });
 
-  it("提示里带资料清单与片段，且限定只依据资料作答", async () => {
-    const { buildAnswerPrompt } = await import(policyPath);
-    const prompt = buildAnswerPrompt({
+  it("本轮正文按「清单 + 片段 + 问题」顺序组装，且限定只依据资料作答", async () => {
+    const { buildRoundUser } = await import(budgetPath);
+    const text = buildRoundUser({
       question: "报销上限多少", documents: [view("制度.pdf")], chunks: [chunk(0.01, 3, "单笔上限 5000 元")],
     });
-    expect(prompt.system).toContain("资料清单");
-    expect(prompt.user).toContain("- 制度.pdf");
-    expect(prompt.user).toContain("[1] 手册.pdf 第3页");
-    expect(prompt.user).toContain("问题：报销上限多少");
+    expect(text).toContain("资料清单：");
+    expect(text).toContain("- 制度.pdf");
+    expect(text).toContain("[1] 手册.pdf 第3页");
+    expect(text).toContain("问题：报销上限多少");
+  });
+
+  it("可见资料超过阈值时清单降级为一行汇总，引导按需查清单", async () => {
+    const { buildRoundUser, LIST_SUMMARY_THRESHOLD } = await import(budgetPath);
+    const many = Array.from({ length: LIST_SUMMARY_THRESHOLD + 1 }, (_, index) => view(`f${index}.pdf`));
+    const text = buildRoundUser({ question: "有哪些", documents: many, chunks: [] });
+    expect(text).toContain(`共 ${many.length} 份可见资料`);
   });
 
   it("未获准外发的资料在清单里带标记，口径说明只可引用元数据", async () => {
@@ -56,82 +64,75 @@ describe("统一作答口径", () => {
   });
 });
 
-describe("统一作答生成", () => {
-  it("无问题直接返回未找到", async () => {
-    const { answer } = await import(modulePath);
-    expect(await answer({ question: "   ", documents: [view("a.pdf")], chunks: [chunk(0.04)] }, null))
-      .toMatchObject({ found: false, citations: [] });
+describe("统一作答生成（降级与引用）", () => {
+  it("无正文时也给出「清单 + 片段」，绝不静默回未找到", async () => {
+    const { degradeText, citationsOf } = await import(answerPath);
+    const text = degradeText([view("a.pdf")], citationsOf([chunk(0.01, 2, "片段正文")]));
+    expect(text).toContain("当前资料（1 份）");
+    expect(text).toContain("- a.pdf · 解析完成（2/2 页）");
+    expect(text).toContain("手册.pdf 第2页");
   });
 
-  it("资料清单与召回片段全空时回未找到，不调用模型", async () => {
-    const { answer } = await import(modulePath);
-    const model = llm("不应被调用");
-    const result = await answer({ question: "报销制度怎么走", documents: [], chunks: [] }, model);
-    expect(result).toMatchObject({ level: "l0", found: false, answer: null, citations: [] });
-    expect(model.complete).not.toHaveBeenCalled();
-  });
-
-  it("没有模型时降级为「清单 + 片段」，绝不静默回未找到", async () => {
-    const { answer } = await import(modulePath);
-    const result = await answer({ question: "解析状态怎么样", documents: [view("a.pdf")], chunks: [chunk(0.01, 2, "片段正文")] }, null);
-    expect(result).toMatchObject({ level: "l0", found: true });
-    expect(result.answer).toContain("当前资料（1 份）");
-    expect(result.answer).toContain("- a.pdf · 解析完成（2/2 页）");
-    expect(result.answer).toContain("手册.pdf 第2页");
-  });
-
-  it("有模型时一次归纳作答，返回模型文本与出处", async () => {
-    const { answer } = await import(modulePath);
-    const model = llm("资料中未见 AI 相关经历，判断为不具备 [1]。");
-    const result = await answer({ question: "谢莺会不会 AI", documents: [view("谢莺.pdf")], chunks: [chunk(0.012, 2)] }, model);
-    expect(model.complete).toHaveBeenCalledTimes(1);
-    const [messages] = (model.complete as ReturnType<typeof vi.fn>).mock.calls[0] as [{ role: string; content: string }[]];
-    expect(messages[0].content).toContain("资料清单");
-    expect(messages[1].content).toContain("- 谢莺.pdf");
-    expect(result).toMatchObject({ level: "l1", found: true, answer: "资料中未见 AI 相关经历，判断为不具备 [1]。" });
-    expect(result.citations).toHaveLength(1);
-  });
-
-  it("只有资料清单、没有正文片段时也能作答（清单类问题）", async () => {
-    const { answer } = await import(modulePath);
-    const model = llm("共 1 份资料：a.pdf。");
-    const result = await answer({ question: "我有哪些资料", documents: [view("a.pdf")], chunks: [] }, model);
-    expect(result).toMatchObject({ level: "l1", found: true });
-    expect(model.complete).toHaveBeenCalledTimes(1);
-  });
-
-  it("未获准外发的命中片段只回填 localCitations，绝不写进提示", async () => {
-    const { answer } = await import(modulePath);
-    const model = llm("根据资料 [1]。");
-    const result = await answer({
-      question: "问题", documents: [view("a.pdf")],
-      chunks: [chunk(0.01, 1, "公开正文")], localChunks: [chunk(0.5, 9, "机密正文")],
-    }, model);
-    const [messages] = (model.complete as ReturnType<typeof vi.fn>).mock.calls[0] as [{ content: string }[]];
-    expect(messages[1].content).toContain("公开正文");
-    expect(messages[1].content).not.toContain("机密正文");
-    expect(result.citations.map((citation: { snippet: string }) => citation.snippet)).toEqual(["公开正文"]);
-    expect(result.localCitations.map((citation: { snippet: string }) => citation.snippet)).toEqual(["机密正文"]);
-  });
-
-  it("模型失败收敛为 llm_failed", async () => {
-    const { answer } = await import(modulePath);
-    const failing = { model: "m", complete: vi.fn(async () => { throw new Error("boom"); }) };
-    await expect(answer({ question: "问题", documents: [view("a.pdf")], chunks: [chunk(0.012)] }, failing))
-      .rejects.toMatchObject({ code: "llm_failed" });
-  });
-
-  it("模型返回空文本时回未找到", async () => {
-    const { answer } = await import(modulePath);
-    const result = await answer({ question: "问题", documents: [view("a.pdf")], chunks: [chunk(0.012)] }, llm("   "));
-    expect(result).toMatchObject({ level: "l1", found: false, answer: null });
+  it("清单与片段都为空时降级文本为空串", async () => {
+    const { degradeText } = await import(answerPath);
+    expect(degradeText([], [])).toBe("");
   });
 
   it("片段过长时截断并加省略号", async () => {
-    const { answer } = await import(modulePath);
-    const long = "甲".repeat(400);
-    const result = await answer({ question: "问题", documents: [view("a.pdf")], chunks: [chunk(0.04, 1, long)] }, null);
-    expect(result.citations[0].snippet).toHaveLength(301);
-    expect(result.citations[0].snippet.endsWith("…")).toBe(true);
+    const { citationOf, SNIPPET_MAX_CHARS } = await import(answerPath);
+    const citation = citationOf(chunk(0.04, 1, "甲".repeat(400)));
+    expect([...citation.snippet]).toHaveLength(SNIPPET_MAX_CHARS + 1);
+    expect(citation.snippet.endsWith("…")).toBe(true);
+  });
+
+  it("引用列表只保留靠前的若干条", async () => {
+    const { citationsOf } = await import(answerPath);
+    const { RESULT_LIMIT } = await import("./retrieval");
+    const many = Array.from({ length: RESULT_LIMIT + 5 }, (_, index) => chunk(0.01, index + 1, `片段${index}`));
+    expect(citationsOf(many)).toHaveLength(RESULT_LIMIT);
+  });
+});
+
+describe("上下文预算装配", () => {
+  it("estimateTokens：CJK 按 1、ASCII 按 4 字符≈1", async () => {
+    const { estimateTokens } = await import(budgetPath);
+    expect(estimateTokens("")).toBe(0);
+    expect(estimateTokens("中文")).toBe(2);
+    expect(estimateTokens("abcd")).toBe(1);
+  });
+
+  it("trimHistory 从最近往前保留并保持以 user 起始", async () => {
+    const { trimHistory } = await import(budgetPath);
+    const kept = trimHistory([
+      { role: "assistant", content: "旧回答" },
+      { role: "user", content: "问题一" },
+      { role: "assistant", content: "回答一" },
+    ], 2400);
+    expect(kept[0]?.role).toBe("user");
+    expect(kept[kept.length - 1]?.content).toBe("回答一");
+  });
+
+  it("filterHistoryByPermissions 剔除引用受限资料的轮次，无引用信息的不误伤", async () => {
+    const { filterHistoryByPermissions } = await import(budgetPath);
+    const restrictedId = randomUUID();
+    const turns = [
+      { role: "user" as const, content: "涉密资料的细节", documentIds: [restrictedId] },
+      { role: "user" as const, content: "普通提问" },
+    ];
+    expect(filterHistoryByPermissions(turns, new Set([restrictedId]))).toHaveLength(1);
+    expect(filterHistoryByPermissions(turns, undefined)).toHaveLength(2);
+  });
+
+  it("buildMessages 固定 system 前缀在前、可选摘要次之、本轮 user 在最后", async () => {
+    const { buildMessages } = await import(budgetPath);
+    const messages = buildMessages({
+      policy: "POLICY", summary: "早前摘要",
+      history: [{ role: "user", content: "上一问" }, { role: "assistant", content: "上一答" }],
+      question: "现在的问", documents: [view("a.pdf")], chunks: [],
+    });
+    expect(messages[0]).toEqual({ role: "system", content: "POLICY" });
+    expect(messages[1]).toEqual({ role: "system", content: "会话摘要（较早对话的压缩，仅供参考）：\n早前摘要" });
+    expect(messages[messages.length - 1].role).toBe("user");
+    expect((messages[messages.length - 1] as { content: string }).content).toContain("问题：现在的问");
   });
 });

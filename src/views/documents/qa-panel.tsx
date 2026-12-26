@@ -36,6 +36,16 @@ export type Answer = {
   externalBlocked?: boolean;
 };
 
+// 一次问答的最终结果；跨资料库问答额外带上实际使用的会话编号，供窗口续聊。
+export type AskResult = Answer & { sessionId?: string };
+
+// 问答阶段 → 人话提示，供等待态显示。
+export const STAGE_TEXT: Record<string, string> = {
+  rewriting: "理解问题中…",
+  retrieving: "查阅资料中…",
+  answering: "生成回答中…",
+};
+
 // 来源 → 人话标签。统一入口后不再区分「能力」，对外只报一个来源。
 const SOURCE_LABEL: Record<string, string> = {
   "agent.ask": "资料库",
@@ -61,17 +71,71 @@ export function showsReferencedFiles(citations: Citation[]) {
   return citations.length > 1 && new Set(citations.map((item) => item.documentId)).size > 1;
 }
 
-export async function askQuestion(options: { question: string; documentId?: string; history?: AskTurn[]; signal?: AbortSignal }) {
+// 解析一条 SSE 帧：event: <name> 与 data: <json>，两者可各自多行。
+function parseFrame(frame: string): { event: string; data: unknown } | null {
+  let event = "message";
+  let data = "";
+  for (const line of frame.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) data += line.slice(5).trim();
+  }
+  if (!data) return null;
+  try {
+    return { event, data: JSON.parse(data) };
+  } catch {
+    return null;
+  }
+}
+
+// 流式问答：逐字回调内容增量、按阶段回调状态，返回最终答案（含实际会话编号）。
+export async function askQuestion(
+  options: {
+    question: string;
+    documentId?: string;
+    history?: AskTurn[];
+    sessionId?: string | null;
+    signal?: AbortSignal;
+    onStatus?: (stage: string) => void;
+    onDelta?: (delta: string) => void;
+  },
+): Promise<AskResult> {
   const url = options.documentId ? `/api/documents/${options.documentId}/query` : "/api/query";
   const response = await fetch(url, {
     method: "POST", cache: "no-store",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question: options.question, history: options.history ?? [] }),
+    headers: { "content-type": "application/json", accept: "text/event-stream" },
+    body: JSON.stringify({
+      question: options.question,
+      history: options.history ?? [],
+      sessionId: options.sessionId ?? undefined,
+    }),
     signal: options.signal,
   });
-  const data = await response.json() as { error?: { message?: string } } & Answer;
-  if (!response.ok) throw new Error(data.error?.message ?? "问答请求未完成，请稍后重试。");
-  return data;
+  if (!response.ok || !response.body) {
+    const data = await response.json().catch(() => null) as { error?: { message?: string } } | null;
+    throw new Error(data?.error?.message ?? "问答请求未完成，请稍后重试。");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let done: AskResult | null = null;
+  while (true) {
+    const { done: eof, value } = await reader.read();
+    if (eof) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sep = buffer.indexOf("\n\n");
+    while (sep >= 0) {
+      const frame = parseFrame(buffer.slice(0, sep));
+      buffer = buffer.slice(sep + 2);
+      sep = buffer.indexOf("\n\n");
+      if (!frame) continue;
+      if (frame.event === "status") options.onStatus?.((frame.data as { stage?: string }).stage ?? "");
+      else if (frame.event === "delta") options.onDelta?.((frame.data as { text?: string }).text ?? "");
+      else if (frame.event === "done") done = frame.data as AskResult;
+      else if (frame.event === "error") throw new Error((frame.data as { message?: string }).message ?? "问答请求未完成，请稍后重试。");
+    }
+  }
+  if (!done) throw new Error("问答请求未完成，请稍后重试。");
+  return done;
 }
 
 export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: (citation: Citation) => void; label?: string }) {
@@ -117,8 +181,8 @@ export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: 
 }
 
 // 单份资料内提问（documentId 有值）与跨资料库提问（无值）共用同一套交互：
-// 提交问题 → 展示带来源与出处的答案 → 点出处跳转到对应资料的对应页。
-// 连续追问时把最近几轮问答作为 history 一并提交，供服务端结合上下文判断意图。
+// 提交问题 → 流式展示带来源与出处的答案 → 点出处跳转到对应资料的对应页。
+// 连续追问时把最近几轮问答作为 history 一并提交，供服务端结合上下文判断意图；生成期间可随时停止。
 export function QuestionPanel({ documentId, documentName, onJump, question, onQuestionChange }: {
   documentId?: string;
   documentName?: string;
@@ -129,6 +193,8 @@ export function QuestionPanel({ documentId, documentName, onJump, question, onQu
   const [localQuestion, setLocalQuestion] = useState("");
   const value = question ?? localQuestion;
   const [answer, setAnswer] = useState<Answer | null>(null);
+  const [streamText, setStreamText] = useState("");
+  const [stage, setStage] = useState("");
   const [turns, setTurns] = useState<AskTurn[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -143,26 +209,24 @@ export function QuestionPanel({ documentId, documentName, onJump, question, onQu
     const asked = value.trim();
     const controller = new AbortController();
     action.current = controller;
-    setBusy(true); setError(""); setAnswer(null);
+    setBusy(true); setError(""); setAnswer(null); setStreamText(""); setStage("");
     try {
       const result = await askQuestion({
         question: asked, documentId, history: turns.slice(-HISTORY_MAX_TURNS),
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+        signal: controller.signal,
+        onStatus: (next) => setStage(next),
+        onDelta: (delta) => setStreamText((previous) => previous + delta),
       });
-      if (!controller.signal.aborted) {
-        setAnswer(result);
-        setTurns((previous) => {
-          const next: AskTurn[] = [...previous,
-            { role: "user", content: asked },
-            { role: "assistant", content: result.answer ?? "" },
-          ];
-          return next.slice(-HISTORY_MAX_TURNS);
-        });
-      }
+      setAnswer(result);
+      const appended: AskTurn[] = [
+        { role: "user", content: asked },
+        { role: "assistant", content: result.answer ?? "" },
+      ];
+      setTurns((previous) => [...previous, ...appended].slice(-HISTORY_MAX_TURNS));
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "问答请求未完成，请稍后重试。");
     } finally {
-      if (!controller.signal.aborted) setBusy(false);
+      setBusy(false);
     }
   }
   return <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4" aria-label={documentName ? "针对这份资料提问" : "跨资料库提问"}>
@@ -175,13 +239,21 @@ export function QuestionPanel({ documentId, documentName, onJump, question, onQu
           className="flex-1" value={value} maxLength={MAX_QUESTION_CHARS} disabled={busy}
           placeholder="用一句话提问，回答会标出来源与出处"
           onChange={(event) => change(event.target.value)} />
-        <Button type="submit" disabled={busy || !canAsk(value)}>
-          {busy ? <><Loader2 className="animate-spin" />提问中…</> : <><Search />提问</>}
-        </Button>
+        {busy
+          ? <Button type="button" variant="outline" onClick={() => action.current?.abort()}>停止</Button>
+          : <Button type="submit" disabled={!canAsk(value)}><Search />提问</Button>}
       </div>
       <p className={cn("text-xs text-ink-muted")}>只依据已解析的资料作答；答不上会说明原因，不编造。</p>
     </form>
     {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
-    {answer ? <AnswerView answer={answer} onJump={onJump} label={documentName} /> : null}
+    {answer
+      ? <AnswerView answer={answer} onJump={onJump} label={documentName} />
+      : streamText || (busy && stage)
+        ? <div className="rounded-lg border border-border bg-surface-muted p-3 text-sm" aria-live="polite">
+          {streamText
+            ? <pre className="whitespace-pre-wrap text-ink">{streamText}</pre>
+            : <p className="flex items-center gap-2 text-ink-muted"><Loader2 className="size-4 animate-spin" />{STAGE_TEXT[stage] ?? "生成回答中…"}</p>}
+        </div>
+        : null}
   </section>;
 }

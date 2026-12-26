@@ -1,6 +1,9 @@
 import type { EmbeddingProvider } from "../../adapters/embedding/types";
 import type { LlmProvider } from "../../adapters/llm/types";
 import { ASK_SOURCE, orchestrate } from "../agent/orchestrator";
+import { filterHistoryByPermissions } from "./context-budget";
+import { rewriteQuestion } from "./rewrite";
+import { summarizeTurns } from "./summary";
 import type { AgentResult, QueryStats, Turn } from "../agent/types";
 import { DocumentError, UUID } from "../documents/errors";
 import type { DocumentView } from "../documents/types";
@@ -20,8 +23,23 @@ export type QaSink = RecallSink & {
   recordExternalBlocked?(documentId: string | null, reason: string): Promise<unknown>;
 };
 
-export type AskInput = { question: string; documentId?: string; history?: readonly Turn[] };
-export type QaServiceOptions = { externalEmbedding?: boolean };
+export type AskInput = {
+  question: string;
+  documentId?: string;
+  // 该会话历史（服务端按会话解密后带回）。
+  history?: readonly Turn[];
+  // 该会话滚动摘要（较早对话的压缩），可选。
+  summary?: string | null;
+  // 客户端中止信号、流式增量回调与阶段状态回调（供接口层推 SSE）。
+  signal?: AbortSignal;
+  onDelta?: (delta: string) => void;
+  onStatus?: (stage: "rewriting" | "retrieving" | "answering") => void;
+};
+export type QaServiceOptions = {
+  externalEmbedding?: boolean;
+  // 轻任务通道（追问改写 / 滚动摘要）：未配置时追问改写自动回退原问题。
+  fastLlm?: LlmProvider | null;
+};
 
 function isExternalApproved(document: DocumentView): boolean {
   return document.externalAllowed === true && document.classification !== "restricted";
@@ -51,7 +69,7 @@ export class QaService {
     }
   }
 
-  // 统一入口：校验 → 确认可见性 → 逐份外发判定 → 交给编排层「取数 + 一次归纳」→ 写审计。
+  // 统一入口：校验 → 确认可见性 → 逐份外发判定 → 追问改写 → 取数归纳（可流式）→ 写审计。
   async ask(input: AskInput): Promise<AgentResult> {
     const question = input.question.trim();
     if (!question || [...question].length > QUESTION_MAX_CHARS) throw new DocumentError("invalid_query");
@@ -72,29 +90,45 @@ export class QaService {
     // 范围内只要有至少一份获准资料（或范围内根本没有资料），即可启用模型与外部嵌入。
     const allowExternal = scopedDocs.length === 0 || restrictedDocumentIds.size < scopedDocs.length;
     const effectiveLlm = allowExternal ? this.llm : null;
+    const effectiveFastLlm = allowExternal ? this.options.fastLlm ?? null : null;
 
-    const history = input.history ?? [];
+    // 历史先按当前外发权限二次过滤：撤权或受限资料的旧对话正文不再外发。
+    const history = filterHistoryByPermissions(input.history ?? [], restrictedDocumentIds);
+
+    // 追问改写与话题门控：把含代词的追问改写为独立检索词；切换新话题时轻装上阵（省略历史）。
+    input.onStatus?.("rewriting");
+    const rewrite = await rewriteQuestion({
+      question, history, llm: effectiveFastLlm, signal: input.signal,
+    });
+    const retrievalQuery = rewrite.query;
+    const contextHistory: readonly Turn[] = rewrite.newTopic ? [] : history;
+
     const scope = documentId ?? undefined;
     const retrieveScoped = async (query: string, scoped?: string) => {
       const embedding = await this.queryEmbedding(query, allowExternal);
       return retrieve(this.sink, this.crypto, { query, embedding, documentId: scoped });
     };
-    // 初始召回仍覆盖整个会话范围，再按资料拆分：获准资料的片段可外发，未获准资料的片段只留本地。
-    const recalled = await retrieveScoped(question, scope);
+    // 初始召回用改写后的独立查询，仍覆盖整个会话范围，再按资料拆分：可外发的进模型，未获批的只留本地。
+    input.onStatus?.("retrieving");
+    const recalled = await retrieveScoped(retrievalQuery, scope);
     const externalChunks = recalled.filter((chunk) => !restrictedDocumentIds.has(chunk.documentId));
     const localChunks = recalled.filter((chunk) => restrictedDocumentIds.has(chunk.documentId));
 
+    input.onStatus?.("answering");
     const result = await orchestrate(
-      { question, documentId, history, localChunks, restrictedDocumentIds },
+      {
+        question, documentId, history: contextHistory, summary: input.summary ?? null,
+        localChunks, restrictedDocumentIds, signal: input.signal, onDelta: input.onDelta,
+      },
       {
         listDocuments: async () => visibleDocs,
         // 交给模型的片段仅限可外发的部分；本地片段由编排层单独透出，不进模型上下文。
         retrieve: async () => externalChunks,
         // 按需取数：可按文件名把范围收窄到某一份资料，未给出则沿用会话范围；结果只保留可外发片段。
-        search: async ({ query, filename }) => {
+        search: async ({ filename }) => {
           const target = filename ? resolveDocument(visibleDocs, filename) : null;
           if (filename && !target) return [];
-          const chunks = await retrieveScoped(query, target?.id ?? scope);
+          const chunks = await retrieveScoped(retrievalQuery, target?.id ?? scope);
           return chunks.filter((chunk) => !restrictedDocumentIds.has(chunk.documentId));
         },
         // 读某一页：未获准外发的资料一律拒绝按页取正文，避免其正文经工具通道外发。
@@ -121,5 +155,10 @@ export class QaService {
     const externalBlocked = hasExternal && keptLocal && effectiveLlm === null;
     await this.sink.recordQuery(documentId, result.source ?? ASK_SOURCE, result.stats ?? null);
     return externalBlocked ? { ...result, externalBlocked: true } : result;
+  }
+
+  // 接口层触发的会话滚动摘要：轻任务模型与降级口径都由服务层持有，调用方只给历史。
+  async rollingSummary(input: { history: readonly Turn[]; signal?: AbortSignal }): Promise<string | null> {
+    return summarizeTurns({ history: input.history, llm: this.options.fastLlm ?? null, signal: input.signal });
   }
 }
