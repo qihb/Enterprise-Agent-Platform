@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Loader2, MessageCircle, Plus, Send, Trash2, X } from "lucide-react";
+import { Loader2, MessageCircle, Plus, Send, Trash2, X } from "lucide-react";
 import { AnswerView, askQuestion, canAsk, MAX_QUESTION_CHARS, STAGE_TEXT, type Answer, type Citation } from "../documents/qa-panel";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -89,7 +89,6 @@ export function QaWidget() {
   const [stage, setStage] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<ChatSessionInfo[]>([]);
-  const [listOpen, setListOpen] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
   const pulled = useRef(false);
   const counter = useRef(0);
@@ -106,7 +105,7 @@ export function QaWidget() {
 
   // 切换会话：载入该会话消息并记下当前会话编号。
   async function openSession(id: string | null) {
-    setLoading(true); setError(""); setListOpen(false);
+    setLoading(true); setError(""); setConfirming(null);
     try {
       const loaded = await fetchMessages(id);
       setEntries(chatEntriesFrom(loaded.messages));
@@ -143,7 +142,7 @@ export function QaWidget() {
       const created = await createSession();
       setSessionId(created.id);
       setEntries([]);
-      setListOpen(false);
+      setConfirming(null);
       await loadSessions();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "新建对话未完成，请稍后重试。");
@@ -160,7 +159,7 @@ export function QaWidget() {
       if (sessionId === id) {
         const next = remaining[0];
         if (next) await openSession(next.id);
-        else { setEntries([]); setSessionId(null); setListOpen(false); }
+        else { setEntries([]); setSessionId(null); }
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "删除会话未完成，请稍后重试。");
@@ -205,56 +204,55 @@ export function QaWidget() {
   }
 
   return <section
-    className="fixed right-6 bottom-6 z-40 flex h-[560px] max-h-[calc(100dvh-3rem)] w-[380px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl max-[640px]:inset-x-4 max-[640px]:right-4 max-[640px]:bottom-4 max-[640px]:w-auto"
+    className="fixed right-6 bottom-6 z-40 flex h-[600px] max-h-[calc(100dvh-3rem)] w-[760px] max-w-[calc(100vw-3rem)] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl max-[820px]:inset-x-4 max-[820px]:w-auto"
     aria-label="资料库问答窗口">
-    <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-      {listOpen
-        ? <div className="flex items-center gap-2">
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="返回对话" onClick={() => setListOpen(false)}>
-            <ArrowLeft />
-          </Button>
+    <div className="flex min-h-0 flex-1">
+      {/* 左侧：历史会话列表，固定在左并独立滚动，点选即切换右侧对话 */}
+      <aside className="flex w-[220px] shrink-0 flex-col border-r border-border bg-surface-muted/60 max-[820px]:w-[150px]" aria-label="历史会话列表">
+        <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-3">
           <strong className="text-[13px]">历史会话</strong>
-        </div>
-        : <div className="flex flex-col leading-tight">
-          <strong className="text-[13px]">资料库问答</strong>
-          <span className="text-[11px] text-ink-muted">跨资料库提问 · 对话按你保存</span>
-        </div>}
-      <div className="flex items-center gap-1">
-        {listOpen
-          ? <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void newSession()}>
-            <Plus />新对话
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="新建对话" disabled={busy}
+            onClick={() => void newSession()}>
+            <Plus />
           </Button>
-          : <Button type="button" variant="ghost" size="sm" disabled={busy}
-            onClick={() => { setListOpen(true); setConfirming(null); void loadSessions(); }}>历史会话</Button>}
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="收起问答窗口" onClick={() => setOpen(false)}>
-          <X />
-        </Button>
-      </div>
-    </header>
+        </div>
+        <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-2">
+          {!sessions.length
+            ? <p className="px-2 py-1 text-[12px] leading-relaxed text-ink-muted">还没有历史会话，点右上角「+」开始一条吧。</p>
+            : sessions.map((session) => <div key={session.id}
+              className={cn("flex items-center gap-1 rounded-lg px-2 py-2",
+                session.id === sessionId ? "bg-primary-soft" : "hover:bg-surface-muted")}>
+              <button type="button" className="flex min-w-0 flex-1 flex-col gap-0.5 text-left" disabled={busy}
+                onClick={() => void openSession(session.id)} aria-label={`切换到会话 ${session.title}`}>
+                <span className={cn("truncate text-[13px]", session.id === sessionId ? "font-medium text-primary" : "text-ink")}>{session.title}</span>
+                <span className="text-[11px] text-ink-muted">{timeLabel(session.updatedAt)} · {session.messageCount} 条</span>
+              </button>
+              {confirming === session.id
+                ? <div className="flex shrink-0 items-center gap-1">
+                  <Button type="button" variant="destructive" size="xs" onClick={() => void dropSession(session.id)}>删除</Button>
+                  <Button type="button" variant="ghost" size="xs" onClick={() => setConfirming(null)}>取消</Button>
+                </div>
+                : <Button type="button" variant="ghost" size="icon-sm" className="shrink-0 text-subtle"
+                  aria-label={`删除会话 ${session.title}`} disabled={busy}
+                  onClick={() => setConfirming(session.id)}>
+                  <Trash2 />
+                </Button>}
+            </div>)}
+        </div>
+      </aside>
 
-    {listOpen
-      ? <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-3" aria-label="历史会话列表">
-        {!sessions.length
-          ? <p className="px-2 text-sm text-ink-muted">还没有历史会话，点「新对话」开始一条吧。</p>
-          : sessions.map((session) => <div key={session.id}
-            className={cn("flex items-center gap-2 rounded-lg px-2 py-2", session.id === sessionId ? "bg-surface-muted" : "hover:bg-surface-muted")}>
-            <button type="button" className="flex min-w-0 flex-1 flex-col gap-0.5 text-left"
-              onClick={() => void openSession(session.id)} aria-label={`切换到会话 ${session.title}`}>
-              <span className="truncate text-sm text-ink">{session.title}</span>
-              <span className="text-[11px] text-ink-muted">{timeLabel(session.updatedAt)} · {session.messageCount} 条消息</span>
-            </button>
-            {confirming === session.id
-              ? <div className="flex items-center gap-1">
-                <Button type="button" variant="destructive" size="sm" onClick={() => void dropSession(session.id)}>删除</Button>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(null)}>取消</Button>
-              </div>
-              : <Button type="button" variant="ghost" size="icon-sm" aria-label={`删除会话 ${session.title}`}
-                onClick={() => setConfirming(session.id)}>
-                <Trash2 />
-              </Button>}
-          </div>)}
-      </div>
-      : <>
+      {/* 右侧：当前会话的对话内容与提问框 */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="flex min-w-0 flex-col leading-tight">
+            <strong className="truncate text-[13px]">资料库问答</strong>
+            <span className="truncate text-[11px] text-ink-muted">跨资料库提问 · 对话按你保存</span>
+          </div>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="收起问答窗口" onClick={() => setOpen(false)}>
+            <X />
+          </Button>
+        </header>
+
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3" aria-live="polite">
           {loading ? <p className="text-sm text-ink-muted">正在读取历史对话…</p> : null}
           {!loading && !entries.length ? <p className="text-sm text-ink-muted">用一句话提问，回答会标出来源与出处；对话会为你保留。</p> : null}
@@ -283,6 +281,7 @@ export function QaWidget() {
               : <Button type="submit" size="icon" disabled={!canAsk(draft)} aria-label="发送问题"><Send /></Button>}
           </div>
         </form>
-      </>}
+      </div>
+    </div>
   </section>;
 }
