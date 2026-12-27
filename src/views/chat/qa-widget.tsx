@@ -189,10 +189,10 @@ export function QaWidget() {
     } finally { if (!controller.signal.aborted) setBusy(false); setStreamText(""); setStage(""); }
   }
 
-  // 出处跳转：带上资料与页码，资料库页读取参数后就地打开对应资料页。
+  // 出处跳转：带上资料与块序号，资料库页读取参数后就地打开对应资料块。
   function jump(citation: Citation) {
     setOpen(false);
-    router.push(`/?doc=${encodeURIComponent(citation.documentId)}&page=${citation.pageNumber}`);
+    router.push(`/?doc=${encodeURIComponent(citation.documentId)}&page=${citation.blockIndex}`);
   }
 
   if (!open) {

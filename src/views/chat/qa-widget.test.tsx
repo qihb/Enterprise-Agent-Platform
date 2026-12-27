@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 // 无 Next 运行时上下文时 useRouter 会抛错，这里提供最小桩。
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }) }));
 
-const citation = { documentId: "doc-a", filename: "员工手册.pdf", pageNumber: 4, chunkIndex: 0, snippet: "片段" };
+const citation = { documentId: "doc-a", filename: "员工手册.pdf", blockIndex: 4, locatorType: "page" as const, locatorLabel: null, chunkIndex: 0, snippet: "片段" };
 
 describe("全局问答窗口", () => {
   it("默认只渲染右下角入口，未展开时不显示聊天窗口", async () => {

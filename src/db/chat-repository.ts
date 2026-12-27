@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DocumentError } from "../modules/documents/errors";
+import type { LocatorType } from "../modules/parsing/types";
 import { ChatCrypto } from "../modules/qa/chat-crypto";
 import type { SqlConnection, SqlPool } from "./repository";
 
@@ -22,7 +23,9 @@ export type ChatRole = "user" | "assistant";
 export type ChatCitation = {
   documentId: string;
   filename: string;
-  pageNumber: number;
+  blockIndex: number;
+  locatorType: LocatorType;
+  locatorLabel: string | null;
   chunkIndex: number;
   snippet: string;
 };
@@ -48,17 +51,26 @@ function clamp(text: string, max: number) {
   return [...text].length > max ? [...text].slice(0, max).join("") : text;
 }
 
+const LOCATOR_TYPES = new Set<LocatorType>(["page", "heading", "paragraph"]);
+
 // 只保留结构完整的引用，并压缩片段长度；来源是我们自己的作答结果，仅作落库前的防御与瘦身。
-function storedCitations(citations: readonly ChatCitation[]): ChatCitation[] {
+// 兼容早期只存 pageNumber 的历史记录：缺 blockIndex 时按页块归位（PDF 页号即块序号）。
+type StoredCitation = Partial<ChatCitation> & { pageNumber?: number };
+function storedCitations(citations: readonly StoredCitation[]): ChatCitation[] {
   return citations.slice(0, CITATION_MAX).flatMap((citation) => {
     if (!citation || typeof citation.documentId !== "string" || typeof citation.filename !== "string"
-      || !Number.isInteger(citation.pageNumber) || !Number.isInteger(citation.chunkIndex)
-      || typeof citation.snippet !== "string") return [];
+      || !Number.isInteger(citation.chunkIndex) || typeof citation.snippet !== "string") return [];
+    const blockIndex = Number.isInteger(citation.blockIndex) ? citation.blockIndex : citation.pageNumber;
+    if (!Number.isInteger(blockIndex)) return [];
+    const locatorType = citation.locatorType ?? "page";
+    if (!LOCATOR_TYPES.has(locatorType)) return [];
     return [{
       documentId: citation.documentId,
       filename: citation.filename,
-      pageNumber: citation.pageNumber,
-      chunkIndex: citation.chunkIndex,
+      blockIndex: blockIndex as number,
+      locatorType,
+      locatorLabel: typeof citation.locatorLabel === "string" ? citation.locatorLabel : null,
+      chunkIndex: citation.chunkIndex as number,
       snippet: clamp(citation.snippet, SNIPPET_MAX),
     }];
   });
@@ -66,7 +78,7 @@ function storedCitations(citations: readonly ChatCitation[]): ChatCitation[] {
 
 function readCitations(value: unknown): ChatCitation[] | null {
   if (!Array.isArray(value)) return null;
-  const parsed = storedCitations(value as ChatCitation[]);
+  const parsed = storedCitations(value as StoredCitation[]);
   return parsed.length ? parsed : null;
 }
 

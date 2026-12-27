@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   enqueue: vi.fn(),
   status: vi.fn(),
   page: vi.fn(),
+  block: vi.fn(),
 }));
 vi.mock("../../db/client", () => ({ parsingService: mocks.factory, authService: mocks.authFactory }));
 const parsePath = "../../app/api/documents/[id]/parse/route";
@@ -24,7 +25,7 @@ beforeEach(() => {
   });
   mocks.enqueue.mockResolvedValue({ id, status: "queued" });
   mocks.status.mockResolvedValue(null);
-  mocks.page.mockResolvedValue({ pageNumber: 1, text: "Hello", extractionStatus: "text", textLength: 5 });
+  mocks.block.mockResolvedValue({ jobId: id, blockIndex: 1, locatorType: "page", locatorLabel: null, text: "Hello", extractionStatus: "text", textLength: 5 });
 });
 describe("解析与逐页正文接口", () => {
   it("跨站或没有 Origin 的写请求先拒绝，不连接服务", async () => {
@@ -50,13 +51,13 @@ describe("解析与逐页正文接口", () => {
   });
   it("非法页码在访问数据库前拒绝，合法页返回正文", async () => {
     const { GET } = await import(pagePath);
-    for (const page of ["0", "201", "1.2", "01", "abc"]) {
+    for (const page of ["0", "5001", "1.2", "01", "abc"]) {
       const response = await GET(new Request(`${origin}/api/documents/${id}/pages/${page}`), { params: Promise.resolve({ id, page }) });
       expect(response.status).toBe(404);
     }
     expect(mocks.factory).not.toHaveBeenCalled();
     const response = await GET(new Request(`${origin}/api/documents/${id}/pages/1`), { params: Promise.resolve({ id, page: "1" }) });
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ page: { text: "Hello", pageNumber: 1 } });
+    expect(await response.json()).toMatchObject({ page: { text: "Hello", blockIndex: 1 } });
   });
 });

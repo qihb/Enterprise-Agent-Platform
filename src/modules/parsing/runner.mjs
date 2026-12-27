@@ -1,6 +1,5 @@
-import { extractPdf, PARSER_VERSION } from "../../adapters/parsing/pdfjs.mjs";
-
-// This child receives PDF bytes only, never database credentials or encryption keys.
+// This child receives document bytes only, never database credentials or encryption keys.
+const sourceType = process.argv[2] === "docx" ? "docx" : "pdf";
 try {
   const chunks = [];
   let length = 0;
@@ -9,13 +8,16 @@ try {
     if (length > 104857600) throw Object.assign(new Error(), { code: "limit_exceeded" });
     chunks.push(chunk);
   }
-  const pages = await extractPdf(Buffer.concat(chunks), {
+  // 按格式惰性加载解析器：PDF 子进程不会加载 DOCX 引擎，反之亦然。
+  const parser = await import(sourceType === "docx" ? "../../adapters/parsing/mammoth.mjs" : "../../adapters/parsing/pdfjs.mjs");
+  const extract = sourceType === "docx" ? parser.extractDocx : parser.extractPdf;
+  const blocks = await extract(Buffer.concat(chunks), {
     // 进度只走 stderr（NDJSON），stdout 保持单一结果 JSON 协议不变。
     onProgress: ({ pageNumber, totalPages }) => {
       process.stderr.write(JSON.stringify({ page: pageNumber, total: totalPages }) + "\n");
     },
   });
-  process.stdout.write(JSON.stringify({ pages, parserVersion: PARSER_VERSION, rssBytes: process.resourceUsage().maxRSS * 1024 }));
+  process.stdout.write(JSON.stringify({ blocks, parserVersion: parser.PARSER_VERSION, rssBytes: process.resourceUsage().maxRSS * 1024 }));
 } catch (error) {
   const allowed = ["invalid_pdf", "password_required", "limit_exceeded"];
   const code = allowed.includes(error?.code) ? error.code : "worker_failed";

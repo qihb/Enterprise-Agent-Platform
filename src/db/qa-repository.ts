@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { QueryStats } from "../modules/agent/types";
 import { DocumentError } from "../modules/documents/errors";
+import { MAX_BLOCKS, type LocatorType } from "../modules/parsing/types";
 import { CHUNK_MAX_COUNT } from "../modules/qa/chunking";
 import type { ChunkCrypto } from "../modules/qa/crypto";
 import { documentReadableSql, LEGACY_LOCAL_ACTOR, type DocumentAccessScope } from "./authz";
 import type { SqlConnection, SqlPool } from "./repository";
 
-export type ChunkInput = { pageNumber: number; chunkIndex: number; text: string; embedding: number[] | null };
+export type ChunkInput = { blockIndex: number; chunkIndex: number; text: string; embedding: number[] | null };
 export type ChunkBatch = {
   documentId: string;
   jobId: string;
@@ -15,11 +16,13 @@ export type ChunkBatch = {
   embeddingVersion: string | null;
 };
 
-// 召回命中：携带解密所需的定位信息与引文用的文件名，正文仍以密文返回，由上层按需解密。
+// 召回命中：携带解密所需的定位信息（块序号 + 定位符）与引文用的文件名，正文仍以密文返回，由上层按需解密。
 export type ChunkHit = {
   documentId: string;
   jobId: string;
-  pageNumber: number;
+  blockIndex: number;
+  locatorType: LocatorType;
+  locatorLabel: string | null;
   chunkIndex: number;
   filename: string;
   textCipher: Buffer;
@@ -30,10 +33,12 @@ export type RecallInput = { documentId?: string | null; limit: number };
 
 export const RECALL_LIMIT_MAX = 100;
 
-const hitFields = `c.document_id AS "documentId", c.job_id AS "jobId", c.page_no AS "pageNumber",
-  c.chunk_index AS "chunkIndex", c.text_cipher AS "textCipher", d.filename AS "filename"`;
+const hitFields = `c.document_id AS "documentId", c.job_id AS "jobId", c.block_index AS "blockIndex",
+  c.chunk_index AS "chunkIndex", c.text_cipher AS "textCipher", d.filename AS "filename",
+  b.locator_type AS "locatorType", b.locator_label AS "locatorLabel"`;
 const hitJoins = `FROM eap.document_chunks c
-  JOIN eap.documents d ON d.id = c.document_id`;
+  JOIN eap.documents d ON d.id = c.document_id
+  JOIN eap.document_blocks b ON b.document_id = c.document_id AND b.block_index = c.block_index`;
 // 先按实时身份 + 部门/用户 ACL（EXISTS 子查询，避免多条 ACL 产生重复行）圈定有权查看的资料，再在候选集内召回。
 const hitVisible = `d.status = 'stored' AND ${documentReadableSql("d", 2, 3, 4)}`;
 const hitScope = `($5::uuid IS NULL OR c.document_id = $5::uuid)`;
@@ -95,23 +100,23 @@ export class PgQa {
     if (chunks.length > CHUNK_MAX_COUNT
       || new Set(chunks.map((chunk) => chunk.chunkIndex)).size !== chunks.length
       || chunks.some((chunk, index) => chunk.chunkIndex !== index
-        || !Number.isInteger(chunk.pageNumber) || chunk.pageNumber < 1 || chunk.pageNumber > 200
+        || !Number.isInteger(chunk.blockIndex) || chunk.blockIndex < 1 || chunk.blockIndex > MAX_BLOCKS
         || chunk.text.length < 1 || [...chunk.text].length > 1048576)
       || (chunks.some((chunk) => chunk.embedding) && !(embeddingModel && embeddingVersion))) {
       throw new DocumentError("database_failed");
     }
     const encrypted = chunks.map((chunk) => ({
       ...chunk,
-      ciphertext: crypto.encrypt(chunk.text, { documentId, jobId, pageNumber: chunk.pageNumber, chunkIndex: chunk.chunkIndex }),
+      ciphertext: crypto.encrypt(chunk.text, { documentId, jobId, blockIndex: chunk.blockIndex, chunkIndex: chunk.chunkIndex }),
     }));
     return this.tx(async (client) => {
       if (!await this.accessibleForWorker(client, documentId)) return false;
       await client.query("DELETE FROM eap.document_chunks WHERE document_id = $1", [documentId]);
       for (const chunk of encrypted) {
         await client.query(`INSERT INTO eap.document_chunks
-          (document_id,job_id,page_no,chunk_index,text_cipher,search_text,char_count,embedding,embedding_model,embedding_version)
+          (document_id,job_id,block_index,chunk_index,text_cipher,search_text,char_count,embedding,embedding_model,embedding_version)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [
-          documentId, jobId, chunk.pageNumber, chunk.chunkIndex, chunk.ciphertext, chunk.text, [...chunk.text].length,
+          documentId, jobId, chunk.blockIndex, chunk.chunkIndex, chunk.ciphertext, chunk.text, [...chunk.text].length,
           chunk.embedding ? `[${chunk.embedding.join(",")}]` : null,
           chunk.embedding ? embeddingModel : null,
           chunk.embedding ? embeddingVersion : null,
@@ -170,18 +175,18 @@ export class PgQa {
     });
   }
 
-  // 页级读取：与召回走同一套身份 + ACL 可见性，越权读取的页一律取不到。
-  async pageHits(input: { documentId: string; pageNumber: number }): Promise<ChunkHit[]> {
-    if (!Number.isInteger(input.pageNumber) || input.pageNumber < 1 || input.pageNumber > 200) {
+  // 块级读取：与召回走同一套身份 + ACL 可见性，越权读取的块一律取不到。
+  async blockHits(input: { documentId: string; blockIndex: number }): Promise<ChunkHit[]> {
+    if (!Number.isInteger(input.blockIndex) || input.blockIndex < 1 || input.blockIndex > MAX_BLOCKS) {
       throw new DocumentError("database_failed");
     }
     return this.read(async (client) => {
       const { rows } = await client.query<ChunkHit>(`SELECT ${hitFields}
         ${hitJoins}
-        WHERE ${hitVisible} AND c.document_id = $1 AND c.page_no = $5
+        WHERE ${hitVisible} AND c.document_id = $1 AND c.block_index = $5
         ORDER BY c.chunk_index`, [
         input.documentId, this.actor.userKey, this.actor.departmentIds, this.actor.managedDepartmentIds,
-        input.pageNumber,
+        input.blockIndex,
       ]);
       return rows;
     });

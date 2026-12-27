@@ -4,8 +4,8 @@ export const CHUNK_OVERLAP_CHARS = 60;
 export const CHUNK_MAX_COUNT = 4096;
 
 export type ChunkTextOptions = { maxChars?: number; overlapChars?: number };
-export type PageText = { pageNumber: number; text: string };
-export type TextChunk = { pageNumber: number; chunkIndex: number; text: string };
+export type BlockText = { blockIndex: number; text: string };
+export type TextChunk = { blockIndex: number; chunkIndex: number; text: string };
 
 const points = (text: string) => [...text];
 
@@ -42,11 +42,11 @@ export function chunkPage(text: string, options: ChunkTextOptions = {}): string[
   return chunks;
 }
 
-export function chunkPages(pages: PageText[], options: ChunkTextOptions = {}): TextChunk[] {
+export function chunkBlocks(blocks: BlockText[], options: ChunkTextOptions = {}): TextChunk[] {
   const chunks: TextChunk[] = [];
-  for (const page of pages) {
-    for (const text of chunkPage(page.text, options)) {
-      chunks.push({ pageNumber: page.pageNumber, chunkIndex: chunks.length, text });
+  for (const block of blocks) {
+    for (const text of chunkPage(block.text, options)) {
+      chunks.push({ blockIndex: block.blockIndex, chunkIndex: chunks.length, text });
     }
   }
   return chunks;

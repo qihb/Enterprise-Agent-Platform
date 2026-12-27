@@ -76,7 +76,7 @@ describe.skipIf(!migrationUrl || !appUrl)("阶段 1 真实 PostgreSQL 多角色�
   afterEach(async () => {
     if (createdDocIds.length) {
       await adminPool.query("DELETE FROM eap.document_chunks WHERE document_id = ANY($1::uuid[])", [createdDocIds]);
-      await adminPool.query("DELETE FROM eap.document_pages WHERE document_id = ANY($1::uuid[])", [createdDocIds]);
+      await adminPool.query("DELETE FROM eap.document_blocks WHERE document_id = ANY($1::uuid[])", [createdDocIds]);
       await adminPool.query("DELETE FROM eap.document_parse_jobs WHERE document_id = ANY($1::uuid[])", [createdDocIds]);
       await adminPool.query("DELETE FROM eap.audit_events WHERE document_id = ANY($1::uuid[])", [createdDocIds]);
       await adminPool.query("DELETE FROM eap.document_acl WHERE document_id = ANY($1::uuid[])", [createdDocIds]);
@@ -118,7 +118,7 @@ describe.skipIf(!migrationUrl || !appUrl)("阶段 1 真实 PostgreSQL 多角色�
     const empCLogin = await auth.loginWithMock("emp-c");
 
     // 1. 未配置上传权限的 B 不能上传（返回 upload_forbidden）
-    await expect(docsFor(empBLogin.actor).upload("b-denied.pdf", new Response(testPdf("b0")).body))
+    await expect(docsFor(empBLogin.actor).upload("b-denied.pdf", "pdf", new Response(testPdf("b0")).body))
       .rejects.toMatchObject({ code: "upload_forbidden" });
 
     // 2. 平台管理员将「可分配下属上传权限」下放给研发部管理员 M，M 给子部门前端组 B 开通上传权限，但无权给财务部 C 开通
@@ -131,7 +131,7 @@ describe.skipIf(!migrationUrl || !appUrl)("阶段 1 真实 PostgreSQL 多角色�
       .rejects.toMatchObject({ code: "permission_denied" });
 
     // 3. A 上传私有资料：仅 A 可见；部门管理员 M、同部门 B、外部门 C 均不可见（404）
-    const uploadedA = await docsFor(empALogin.actor).upload("研发制度.pdf", new Response(testPdf("rd-doc")).body);
+    const uploadedA = await docsFor(empALogin.actor).upload("研发制度.pdf", "pdf", new Response(testPdf("rd-doc")).body);
     createdDocIds.push(uploadedA.document.id);
     const docAId = uploadedA.document.id;
     expect(uploadedA.document.shareScope).toBe("private");
@@ -142,11 +142,14 @@ describe.skipIf(!migrationUrl || !appUrl)("阶段 1 真实 PostgreSQL 多角色�
     // 写入索引分块用于验证检索防泄漏
     const jobId = randomUUID();
     await adminPool.query("INSERT INTO eap.document_parse_jobs (id,document_id,parser_version) VALUES ($1,$2,'test')", [jobId, docAId]);
+    await adminPool.query(`INSERT INTO eap.document_blocks
+      (document_id,job_id,block_index,locator_type,locator_label,text_ciphertext,text_length,extraction_status)
+      VALUES ($1,$2,1,'page',NULL,$3,1,'text')`, [docAId, jobId, randomBytes(32)]);
     const chunkCrypto = new ChunkCrypto(encryptionKey);
     await new PgQa(appPool).replaceChunks({
       documentId: docAId,
       jobId,
-      chunks: [{ pageNumber: 1, chunkIndex: 0, text: "报销材料齐全后三个工作日内批完", embedding: null }],
+      chunks: [{ blockIndex: 1, chunkIndex: 0, text: "报销材料齐全后三个工作日内批完", embedding: null }],
       embeddingModel: null,
       embeddingVersion: null,
     }, chunkCrypto);
@@ -177,7 +180,7 @@ describe.skipIf(!migrationUrl || !appUrl)("阶段 1 真实 PostgreSQL 多角色�
     expect(typedByMgr.document.documentType).toBe("制度");
 
     // 5. 子部门下属 B 获得上传权后上传并发布给前端组 dept-rd-fe：研发部管理员 M（上级部门管理员）可见并可管理
-    const uploadedB = await docsFor(empBRefreshed).upload("前端规范.pdf", new Response(testPdf("fe-doc")).body);
+    const uploadedB = await docsFor(empBRefreshed).upload("前端规范.pdf", "pdf", new Response(testPdf("fe-doc")).body);
     createdDocIds.push(uploadedB.document.id);
     await expect(docsFor(mgrRefreshed).file(uploadedB.document.id)).rejects.toMatchObject({ code: "not_found" });
     await docsFor(empBRefreshed).publish(uploadedB.document.id, { departmentId: "dept-rd-fe" });

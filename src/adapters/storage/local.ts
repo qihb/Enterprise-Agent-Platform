@@ -2,17 +2,26 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
-import { DocumentError, MAX_PDF_BYTES, UUID } from "../../modules/documents/errors";
+import { DocumentError, MAX_UPLOAD_BYTES, UUID } from "../../modules/documents/errors";
+import type { SourceType } from "../../modules/parsing/types";
 
 export type SavedFile = {
   id: string;
   storageKey: string;
   contentHash: string;
   sizeBytes: number;
+  sourceType: SourceType;
 };
 
+// 每种格式的魔数：与扩展名/MIME 之外的第三重校验，防止伪装文件落入解析流程。
+const MAGIC: Record<SourceType, Buffer> = {
+  pdf: Buffer.from("%PDF-", "ascii"),
+  docx: Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+};
+const HEADER_BYTES = Math.max(...Object.values(MAGIC).map((magic) => magic.length));
+
 export interface FileStorage {
-  save(body: ReadableStream<Uint8Array> | null): Promise<SavedFile>;
+  save(body: ReadableStream<Uint8Array> | null, sourceType: SourceType): Promise<SavedFile>;
   read(key: string): Promise<Buffer>;
   remove(key: string): Promise<void>;
 }
@@ -25,7 +34,8 @@ export class LocalStorage implements FileStorage {
   }
 
   private path(key: string) {
-    if (!key.endsWith(".pdf.enc") || !UUID.test(key.slice(0, -8))) {
+    const type = key.endsWith(".pdf.enc") ? "pdf" : key.endsWith(".docx.enc") ? "docx" : null;
+    if (!type || !UUID.test(key.slice(0, -(type.length + 5)))) {
       throw new DocumentError("not_found");
     }
     return join(this.directory, key);
@@ -42,11 +52,12 @@ export class LocalStorage implements FileStorage {
     }
   }
 
-  async save(body: ReadableStream<Uint8Array> | null, maxBytes = MAX_PDF_BYTES): Promise<SavedFile> {
+  async save(body: ReadableStream<Uint8Array> | null, sourceType: SourceType, maxBytes = MAX_UPLOAD_BYTES): Promise<SavedFile> {
     if (!body) throw new DocumentError("invalid_pdf");
     const id = randomUUID();
-    const storageKey = `${id}.pdf.enc`;
+    const storageKey = `${id}.${sourceType}.enc`;
     const temporary = join(this.directory, `${id}.tmp`);
+    const magic = MAGIC[sourceType];
     const reader = body.getReader();
     let handle: Awaited<ReturnType<typeof open>> | undefined;
     try {
@@ -63,18 +74,20 @@ export class LocalStorage implements FileStorage {
         if (done) break;
         sizeBytes += value.byteLength;
         if (sizeBytes > maxBytes) throw new DocumentError("too_large");
-        if (header.length < 5) header = Buffer.concat([header, value]).subarray(0, 5);
+        if (header.length < HEADER_BYTES) header = Buffer.concat([header, value]).subarray(0, HEADER_BYTES);
         hash.update(value);
         await handle.writeFile(cipher.update(value));
       }
-      if (header.toString("ascii") !== "%PDF-") throw new DocumentError("invalid_pdf");
+      if (header.length < magic.length || !header.subarray(0, magic.length).equals(magic)) {
+        throw new DocumentError("invalid_pdf");
+      }
       await handle.writeFile(cipher.final());
       await handle.write(cipher.getAuthTag(), 0, 16, 12);
       await handle.sync();
       await handle.close();
       handle = undefined;
       await rename(temporary, this.path(storageKey));
-      return { id, storageKey, contentHash: hash.digest("hex"), sizeBytes };
+      return { id, storageKey, contentHash: hash.digest("hex"), sizeBytes, sourceType };
     } catch (error) {
       await reader.cancel().catch(() => {});
       await handle?.close().catch(() => {});
@@ -92,7 +105,7 @@ export class LocalStorage implements FileStorage {
       await this.prepare();
       handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
       const info = await handle.stat();
-      if (!info.isFile() || info.size > MAX_PDF_BYTES + 28 || info.size < 28) {
+      if (!info.isFile() || info.size > MAX_UPLOAD_BYTES + 28 || info.size < 28) {
         throw new DocumentError("storage_failed");
       }
       const encrypted = await handle.readFile();

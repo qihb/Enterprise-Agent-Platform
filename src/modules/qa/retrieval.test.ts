@@ -6,11 +6,11 @@ const modulePath = "./retrieval";
 const key = randomBytes(32).toString("hex");
 const cipher = async () => new (await import("./crypto")).ChunkCrypto(key);
 
-function chunkOf(crypto: ChunkCrypto, spec: { documentId: string; chunkIndex: number; pageNumber?: number; text: string }) {
-  const pageNumber = spec.pageNumber ?? 1;
-  const context = { documentId: spec.documentId, jobId: "job", pageNumber, chunkIndex: spec.chunkIndex };
-  return { documentId: spec.documentId, jobId: "job", pageNumber, chunkIndex: spec.chunkIndex,
-    filename: `${spec.documentId}.pdf`, textCipher: crypto.encrypt(spec.text, context) };
+function chunkOf(crypto: ChunkCrypto, spec: { documentId: string; chunkIndex: number; blockIndex?: number; text: string }) {
+  const blockIndex = spec.blockIndex ?? 1;
+  const context = { documentId: spec.documentId, jobId: "job", blockIndex, chunkIndex: spec.chunkIndex };
+  return { documentId: spec.documentId, jobId: "job", blockIndex, locatorType: "page" as const, locatorLabel: null,
+    chunkIndex: spec.chunkIndex, filename: `${spec.documentId}.pdf`, textCipher: crypto.encrypt(spec.text, context) };
 }
 
 const sink = (keywordHits: unknown[], vectorHits: unknown[]) => ({
@@ -44,7 +44,7 @@ describe("检索融合（双路召回 + RRF）", () => {
     const v3 = { ...chunkOf(crypto, { documentId: "doc-c", chunkIndex: 0, text: "gamma" }), distance: 0.2 };
     const target = sink([k1, k2], [v2, v3]);
     const out = await retrieve(target as never, crypto, { query: "beta", embedding: Array(512).fill(0.1) });
-    expect(out[0]).toMatchObject({ documentId: "doc-b", filename: "doc-b.pdf", pageNumber: 1, chunkIndex: 0, text: "beta" });
+    expect(out[0]).toMatchObject({ documentId: "doc-b", filename: "doc-b.pdf", blockIndex: 1, chunkIndex: 0, text: "beta" });
     expect(out.map((chunk: { text: string }) => chunk.text)).toEqual(["beta", "alpha", "gamma"]);
   });
 

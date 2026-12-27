@@ -3,6 +3,8 @@
 import { useRef, useState } from "react";
 import { Loader2, Search } from "lucide-react";
 import type { Reason } from "../../modules/agent/types";
+import type { LocatorType } from "../../modules/parsing/types";
+import { locatorText } from "../../modules/parsing/labels";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +21,9 @@ export type AskTurn = { role: "user" | "assistant"; content: string };
 export type Citation = {
   documentId: string;
   filename: string;
-  pageNumber: number;
+  blockIndex: number;
+  locatorType: LocatorType;
+  locatorLabel: string | null;
   chunkIndex: number;
   snippet: string;
 };
@@ -154,25 +158,25 @@ export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: 
       ? <pre className="rounded-lg border border-border bg-surface-muted p-3 text-sm whitespace-pre-wrap text-ink">{answer.answer}</pre>
       : <p className="rounded-lg border border-dashed border-line-strong p-3 text-sm text-ink-muted">{EMPTY_TEXT[answer.reason ?? "found"]}</p>}
     {showFiles ? <ul className="flex flex-wrap gap-2">{answer.citations.map((citation) => {
-      const page = citation.pageNumber;
-      return <li key={`${citation.documentId}-${page}-${citation.chunkIndex}`}>
+      const where = locatorText(citation);
+      return <li key={`${citation.documentId}-${citation.blockIndex}-${citation.chunkIndex}`}>
         <Button type="button" variant="outline" size="sm" onClick={() => onJump(citation)}
-          aria-label={`打开 ${citation.filename} 第 ${page} 页`}>
+          aria-label={`打开 ${citation.filename} ${where}`}>
           <span className="font-medium">{citation.filename}</span>
-          <span className="text-ink-muted">第 {page} 页</span>
+          <span className="text-ink-muted">{where}</span>
         </Button>
       </li>;
     })}</ul> : null}
     {local.length ? <div className="flex flex-col gap-2 rounded-lg border border-dashed border-line-strong bg-surface-muted p-3">
       <p className="text-xs text-ink-muted">因权限未外发，以下片段仅本地展示（未发送到外部模型）：</p>
       <ul className="flex flex-col gap-3">{local.map((citation) => {
-        const page = citation.pageNumber;
-        return <li key={`local-${citation.documentId}-${page}-${citation.chunkIndex}`} className="flex flex-col gap-1">
+        const where = locatorText(citation);
+        return <li key={`local-${citation.documentId}-${citation.blockIndex}-${citation.chunkIndex}`} className="flex flex-col gap-1">
           <p className="text-sm whitespace-pre-wrap text-ink">{citation.snippet}</p>
           <div className="flex items-center gap-2">
-            <span className="text-xs text-ink-muted">{citation.filename} · 第 {page} 页</span>
+            <span className="text-xs text-ink-muted">{citation.filename} · {where}</span>
             <Button type="button" variant="outline" size="sm" onClick={() => onJump(citation)}
-              aria-label={`打开 ${citation.filename} 第 ${page} 页`}>打开资料</Button>
+              aria-label={`打开 ${citation.filename} ${where}`}>打开资料</Button>
           </div>
         </li>;
       })}</ul>

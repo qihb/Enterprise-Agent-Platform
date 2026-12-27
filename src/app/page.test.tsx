@@ -21,7 +21,7 @@ describe("资料首页", () => {
   it("显示资料管理入口和首版真实范围", async () => {
     const html = await renderHome();
     expect(html).toContain("资料库");
-    expect(html).toContain("上传 PDF");
+    expect(html).toContain("上传资料");
   });
 
   it("未配置时明确说明不可保存，不假称已可问答", async () => {

@@ -44,7 +44,7 @@ function testPdf() {
 const pdf = testPdf();
 
 async function upload(filename = "test.pdf", data = pdf) {
-  const result = await service.upload(filename, new Response(data).body);
+  const result = await service.upload(filename, "pdf", new Response(data).body);
   if (!ids.includes(result.document.id)) ids.push(result.document.id);
   return result;
 }
@@ -171,7 +171,7 @@ describe.skipIf(!migrationUrl || !appUrl)("真实 PostgreSQL 与加密文件集�
       },
     };
     const failingService = new DocumentService(new PgDocuments(failingPool), storage);
-    await expect(failingService.upload("rollback.pdf", new Response(pdf).body)).rejects.toMatchObject({ code: "database_failed" });
+    await expect(failingService.upload("rollback.pdf", "pdf", new Response(pdf).body)).rejects.toMatchObject({ code: "database_failed" });
     expect(await readdir(directory)).toEqual([]);
     const { rows } = await admin.query("SELECT count(*)::int AS count FROM eap.documents WHERE filename = 'rollback.pdf'");
     expect(rows[0].count).toBe(0);

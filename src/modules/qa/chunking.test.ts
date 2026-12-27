@@ -30,14 +30,14 @@ describe("页内分块策略", () => {
     expect(chunks[1].startsWith([...chunks[0]].slice(-3).join(""))).toBe(true);
   });
 
-  it("跨页分配全局连续块序，页号随行", async () => {
-    const { chunkPages } = await import(modulePath);
-    const chunks = chunkPages([
-      { pageNumber: 1, text: "甲".repeat(12) },
-      { pageNumber: 2, text: "乙".repeat(12) },
+  it("跨块分配全局连续块序，块号随行", async () => {
+    const { chunkBlocks } = await import(modulePath);
+    const chunks = chunkBlocks([
+      { blockIndex: 1, text: "甲".repeat(12) },
+      { blockIndex: 2, text: "乙".repeat(12) },
     ], { maxChars: 10, overlapChars: 0 });
     expect(chunks.map((chunk: { chunkIndex: number }) => chunk.chunkIndex)).toEqual([0, 1, 2, 3]);
-    expect(chunks.map((chunk: { pageNumber: number }) => chunk.pageNumber)).toEqual([1, 1, 2, 2]);
+    expect(chunks.map((chunk: { blockIndex: number }) => chunk.blockIndex)).toEqual([1, 1, 2, 2]);
   });
 
   it("默认上限为 400 字，长文被切成多块", async () => {

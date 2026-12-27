@@ -1,9 +1,9 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { DocumentError } from "../documents/errors";
 
-export type ChunkContext = { documentId: string; jobId: string; pageNumber: number; chunkIndex: number };
+export type ChunkContext = { documentId: string; jobId: string; blockIndex: number; chunkIndex: number };
 
-// 与整页密文同构，但使用独立派生密钥与 AAD 域，块级密文无法跨文档/页/块位置复用。
+// 与整块密文同构，但使用独立派生密钥与 AAD 域，块级密文无法跨文档/块位置复用。
 export class ChunkCrypto {
   private readonly key: Buffer;
   constructor(masterKey: string) {
@@ -12,7 +12,7 @@ export class ChunkCrypto {
       Buffer.from("eap-chunk-v1"), Buffer.from("document-chunk-text"), 32));
   }
   private aad(context: ChunkContext) {
-    return Buffer.from(JSON.stringify([2, context.documentId, context.jobId, context.pageNumber, context.chunkIndex]));
+    return Buffer.from(JSON.stringify([2, context.documentId, context.jobId, context.blockIndex, context.chunkIndex]));
   }
   encrypt(text: string, context: ChunkContext) {
     const iv = randomBytes(12);

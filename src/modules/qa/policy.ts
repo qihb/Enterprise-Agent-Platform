@@ -1,5 +1,5 @@
 import type { DocumentView } from "../documents/types";
-import { parseErrorReason, parseLabel } from "../parsing/labels";
+import { parseErrorReason, parseLabel, unitLabel } from "../parsing/labels";
 
 // 作答层：全库唯一一份作答口径。是非问句资料没写也给结论，开放问句如实说缺，
 // 任何情况都不得编造。编排层与工具都不再各自定义「该怎么答」。
@@ -27,7 +27,8 @@ export function documentMetaLine(document: DocumentView, restricted = false): st
     line = `${document.filename} · ${type}未提取到正文（疑似扫描件）`;
   } else {
     const label = parseLabel(document.parseStatus);
-    const pages = document.parseTotal > 0 ? `（${document.parseProgress}/${document.parseTotal} 页）` : "";
+    const unit = unitLabel(document.sourceType).count;
+    const pages = document.parseTotal > 0 ? `（${document.parseProgress}/${document.parseTotal} ${unit}）` : "";
     line = `${document.filename} · ${type}${label}${pages}`;
   }
   return restricted ? `${line} · 未获准外发（仅元数据可见）` : line;

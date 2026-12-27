@@ -6,12 +6,12 @@ import type { RetrievedChunk } from "./retrieval";
 const answerPath = "./answer";
 const policyPath = "./policy";
 const budgetPath = "./context-budget";
-const chunk = (score: number, pageNumber = 1, text = "正文片段"): RetrievedChunk => ({
-  documentId: "d1", filename: "手册.pdf", pageNumber, chunkIndex: 0, score, text,
+const chunk = (score: number, blockIndex = 1, text = "正文片段"): RetrievedChunk => ({
+  documentId: "d1", filename: "手册.pdf", blockIndex, locatorType: "page", locatorLabel: null, chunkIndex: 0, score, text,
 });
 const view = (filename: string, extra: Partial<DocumentView> = {}): DocumentView => ({
   id: randomUUID(), filename, sizeBytes: 100, createdAt: "2026-12-13T00:00:00.000Z",
-  status: "stored", cleanupPending: false, documentType: null,
+  status: "stored", cleanupPending: false, documentType: null, sourceType: "pdf",
   parseStatus: "succeeded", parseProgress: 2, parseTotal: 2, parseError: null, ...extra,
 });
 
@@ -32,7 +32,7 @@ describe("统一作答口径", () => {
       view("最简单的图形与最复杂的信息.pdf", { parseStatus: "failed", parseProgress: 0, parseTotal: 213, parseError: "limit_exceeded" }),
     ]);
     expect(text).toContain("- 谢莺-前端工程师-4年.pdf · 解析完成（2/2 页）");
-    expect(text).toContain("- 最简单的图形与最复杂的信息.pdf · 解析失败（共 213 页，超过 200 页上限。）");
+    expect(text).toContain("- 最简单的图形与最复杂的信息.pdf · 解析失败（共 213 页/块，超过 5000 上限。）");
   });
 
   it("本轮正文按「清单 + 片段 + 问题」顺序组装，且限定只依据资料作答", async () => {
@@ -42,7 +42,7 @@ describe("统一作答口径", () => {
     });
     expect(text).toContain("资料清单：");
     expect(text).toContain("- 制度.pdf");
-    expect(text).toContain("[1] 手册.pdf 第3页");
+    expect(text).toContain("[1] 手册.pdf 第 3 页");
     expect(text).toContain("问题：报销上限多少");
   });
 
@@ -70,7 +70,7 @@ describe("统一作答生成（降级与引用）", () => {
     const text = degradeText([view("a.pdf")], citationsOf([chunk(0.01, 2, "片段正文")]));
     expect(text).toContain("当前资料（1 份）");
     expect(text).toContain("- a.pdf · 解析完成（2/2 页）");
-    expect(text).toContain("手册.pdf 第2页");
+    expect(text).toContain("手册.pdf 第 2 页");
   });
 
   it("清单与片段都为空时降级文本为空串", async () => {

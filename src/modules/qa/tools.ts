@@ -1,6 +1,7 @@
 import type { ToolDefinition } from "../../adapters/llm/types";
 import type { DocumentView } from "../documents/types";
-import { parseLabel } from "../parsing/labels";
+import { locatorText, parseLabel, unitLabel } from "../parsing/labels";
+import { MAX_BLOCKS } from "../parsing/types";
 import { documentMetaLine } from "./policy";
 import type { RetrievedChunk } from "./retrieval";
 
@@ -14,12 +15,12 @@ export type ToolArgs = Record<string, unknown>;
 // 原生协议下的取数请求：由 assistant.tool_calls 提供 id / name / 参数 JSON 串。
 export type ToolRequest = { id: string; name: string; arguments: string };
 
-// 工具只依赖三类数据能力：列清单、检索片段、读某一页。全部只返回数据，不产出成品答案。
+// 工具只依赖三类数据能力：列清单、检索片段、读某一块。全部只返回数据，不产出成品答案。
 // 名称需满足 OpenAI function 命名规则（[a-zA-Z0-9_-]{1,64}），故用下划线而非点号。
 export type ToolDeps = {
   listDocuments: () => Promise<DocumentView[]>;
   search: (input: { query: string; filename?: string }) => Promise<RetrievedChunk[]>;
-  read: (input: { documentId: string; pageNumber: number }) => Promise<string | null>;
+  read: (input: { documentId: string; blockIndex: number }) => Promise<string | null>;
 };
 
 export type Tool = {
@@ -80,7 +81,7 @@ export function createTools(deps: ToolDeps): Tool[] {
     },
     {
       name: "documents_search",
-      description: "按关键词检索正文，返回命中片段（文件名 + 页码 + 片段），可用 filename 限定某一份资料",
+      description: "按关键词检索正文，返回命中片段（文件名 + 定位 + 片段），可用 filename 限定某一份资料",
       parameters: {
         type: "object",
         properties: {
@@ -96,30 +97,31 @@ export function createTools(deps: ToolDeps): Tool[] {
         const filename = text(args.filename, TOOL_QUERY_MAX_CHARS);
         const chunks = await deps.search({ query, filename: filename || undefined });
         if (!chunks.length) return "没有命中的片段。";
-        return chunks.map((chunk, index) => `[${index + 1}] ${chunk.filename} 第${chunk.pageNumber}页：${clamp(flatten(chunk.text), TOOL_SNIPPET_MAX_CHARS)}`).join("\n");
+        return chunks.map((chunk, index) => `[${index + 1}] ${chunk.filename} ${locatorText(chunk)}：${clamp(flatten(chunk.text), TOOL_SNIPPET_MAX_CHARS)}`).join("\n");
       },
     },
     {
       name: "documents_read",
-      description: "读取某一份资料某一页的正文（需已知文件名与页码），只返回该页文本的一部分",
+      description: "读取某一份资料某一块的正文（需已知文件名与块的序号），只返回该块文本的一部分",
       parameters: {
         type: "object",
         properties: {
           filename: { type: "string", description: "资料文件名" },
-          pageNumber: { type: "integer", minimum: 1, maximum: 200, description: "页码" },
+          blockIndex: { type: "integer", minimum: 1, maximum: MAX_BLOCKS, description: "块序号（页块为页码，段落块为段序）" },
         },
-        required: ["filename", "pageNumber"],
+        required: ["filename", "blockIndex"],
         additionalProperties: false,
       },
       async run(args) {
         const filename = text(args.filename, TOOL_QUERY_MAX_CHARS);
-        const pageNumber = Number(args.pageNumber);
-        if (!filename || !Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > 200) return "参数缺少 filename 或 pageNumber 非法。";
+        const blockIndex = Number(args.blockIndex);
+        if (!filename || !Number.isInteger(blockIndex) || blockIndex < 1 || blockIndex > MAX_BLOCKS) return "参数缺少 filename 或 blockIndex 非法。";
         const document = resolveDocument(await deps.listDocuments(), filename);
         if (!document) return `没有找到名为「${filename}」的资料。`;
-        const body = await deps.read({ documentId: document.id, pageNumber });
-        if (!body) return `${document.filename} 第${pageNumber}页没有可读正文。`;
-        return `${document.filename} 第${pageNumber}页：\n${clamp(body, TOOL_READ_MAX_CHARS)}`;
+        const unit = unitLabel(document.sourceType).one;
+        const body = await deps.read({ documentId: document.id, blockIndex });
+        if (!body) return `${document.filename} 第${blockIndex}${unit}没有可读正文。`;
+        return `${document.filename} 第${blockIndex}${unit}：\n${clamp(body, TOOL_READ_MAX_CHARS)}`;
       },
     },
     {

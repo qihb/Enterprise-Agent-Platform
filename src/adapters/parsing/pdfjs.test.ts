@@ -7,8 +7,8 @@ describe("PDF.js 真实文字提取", () => {
     const { extractPdf } = await import(modulePath);
     const pages = await extractPdf(samplePdf(["Hello EAP", ""]));
     expect(pages).toHaveLength(2);
-    expect(pages[0]).toMatchObject({ pageNumber: 1, text: "Hello EAP\nLine two", extractionStatus: "text" });
-    expect(pages[1]).toMatchObject({ pageNumber: 2, text: "", extractionStatus: "no_text" });
+    expect(pages[0]).toMatchObject({ blockIndex: 1, locatorType: "page", text: "Hello EAP\nLine two", extractionStatus: "text" });
+    expect(pages[1]).toMatchObject({ blockIndex: 2, locatorType: "page", text: "", extractionStatus: "no_text" });
   });
   it("损坏文件明确失败", async () => {
     const { extractPdf } = await import(modulePath);

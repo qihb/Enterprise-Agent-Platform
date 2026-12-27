@@ -9,22 +9,22 @@ describe("解析正文预览", () => {
     expect(parseLabel(null)).toBe("尚未解析");
     expect(parseLabel("queued")).toBe("等待解析");
     expect(parseLabel("running")).toBe("解析中");
-    expect(parseLabel("partial")).toBe("部分页面未提取到文本");
+    expect(parseLabel("partial")).toBe("部分内容未提取到文本");
     expect(parseLabel("no_text")).toBe("未提取到正文");
     expect(parseLabel("failed")).toBe("解析失败");
   });
   it("失败原因按错误码给出中文说明", async () => {
     const { parseErrorReason } = await import(labelPath);
     expect(parseErrorReason(null)).toBeNull();
-    expect(parseErrorReason("limit_exceeded")).toContain("200 页");
-    expect(parseErrorReason("limit_exceeded", 213)).toBe("共 213 页，超过 200 页上限。");
+    expect(parseErrorReason("limit_exceeded")).toContain("5000 块");
+    expect(parseErrorReason("limit_exceeded", 213)).toBe("共 213 页/块，超过 5000 上限。");
     expect(parseErrorReason("storage_failed")).toContain("存储");
     expect(parseErrorReason("invalid_pdf")).toContain("损坏");
   });
   it("纯文本显示不执行 HTML，保留换行和页码", async () => {
     const { PageText } = await import(modulePath);
-    const html = renderToStaticMarkup(createElement(PageText, { page: {
-      jobId: "test", pageNumber: 2, text: "<script>alert(1)</script>\n费用 100 元", textLength: 32, extractionStatus: "text",
+    const html = renderToStaticMarkup(createElement(PageText, { sourceType: "pdf", page: {
+      jobId: "test", blockIndex: 2, locatorType: "page", locatorLabel: null, text: "<script>alert(1)</script>\n费用 100 元", textLength: 32, extractionStatus: "text",
     }, loading: false }));
     expect(html).toContain("第 2 页");
     expect(html).toContain("&lt;script&gt;");
@@ -33,10 +33,10 @@ describe("解析正文预览", () => {
   });
   it("加载中不显示旧正文，无文字页不假称扫描件", async () => {
     const { PageText } = await import(modulePath);
-    const html = renderToStaticMarkup(createElement(PageText, { page: null, loading: true }));
+    const html = renderToStaticMarkup(createElement(PageText, { sourceType: "pdf", page: null, loading: true }));
     expect(html).toContain("正在读取正文");
-    const empty = renderToStaticMarkup(createElement(PageText, { page: { jobId: "test", pageNumber: 1,
-      text: "", textLength: 0, extractionStatus: "no_text" }, loading: false }));
+    const empty = renderToStaticMarkup(createElement(PageText, { sourceType: "pdf", page: { jobId: "test", blockIndex: 1,
+      locatorType: "page", locatorLabel: null, text: "", textLength: 0, extractionStatus: "no_text" }, loading: false }));
     expect(empty).toContain("本页未提取到文本");
     expect(empty).not.toContain("本页是扫描件");
   });
@@ -44,7 +44,7 @@ describe("解析正文预览", () => {
 
 describe("问答入口与引用", () => {
   const qaPath = "./qa-panel";
-  const citation = { documentId: "doc-a", filename: "员工手册.pdf", pageNumber: 4, chunkIndex: 0, snippet: "片段" };
+  const citation = { documentId: "doc-a", filename: "员工手册.pdf", blockIndex: 4, locatorType: "page" as const, locatorLabel: null, chunkIndex: 0, snippet: "片段" };
   it("只接受 1–200 字的非空问题", async () => {
     const { canAsk } = await import(qaPath);
     expect(canAsk("")).toBe(false);
@@ -64,7 +64,7 @@ describe("问答入口与引用", () => {
     const { AnswerView } = await import(qaPath);
     const html = renderToStaticMarkup(createElement(AnswerView, {
       onJump: () => {}, answer: { level: "l1", found: true, answer: "请见 [1] 与 [2]",
-        citations: [citation, { ...citation, documentId: "doc-b", filename: "报销制度.pdf", pageNumber: 7 }] },
+        citations: [citation, { ...citation, documentId: "doc-b", filename: "报销制度.pdf", blockIndex: 7 }] },
     }));
     expect(html).toContain("打开 员工手册.pdf 第 4 页");
     expect(html).toContain("打开 报销制度.pdf 第 7 页");
@@ -111,14 +111,14 @@ describe("问答入口与引用", () => {
   it("单一来源时不重复罗列出处", async () => {
     const { showsReferencedFiles } = await import(qaPath);
     expect(showsReferencedFiles([citation])).toBe(false);
-    expect(showsReferencedFiles([citation, { ...citation, pageNumber: 5 }])).toBe(false);
+    expect(showsReferencedFiles([citation, { ...citation, blockIndex: 5 }])).toBe(false);
     expect(showsReferencedFiles([citation, { ...citation, documentId: "doc-b" }])).toBe(true);
   });
   it("未获准外发的命中片段以本地小节展示并可打开资料", async () => {
     const { AnswerView } = await import(qaPath);
     const html = renderToStaticMarkup(createElement(AnswerView, {
       onJump: () => {}, answer: { level: "l1", found: true, answer: "见 [1]。", citations: [citation],
-        localCitations: [{ ...citation, documentId: "doc-secret", filename: "内部机密.pdf", pageNumber: 9, snippet: "机密片段正文" }] },
+        localCitations: [{ ...citation, documentId: "doc-secret", filename: "内部机密.pdf", blockIndex: 9, snippet: "机密片段正文" }] },
     }));
     expect(html).toContain("因权限未外发，以下片段仅本地展示");
     expect(html).toContain("机密片段正文");

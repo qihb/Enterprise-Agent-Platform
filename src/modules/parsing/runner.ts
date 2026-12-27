@@ -1,18 +1,25 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import type { ExtractedPage, ParseErrorCode } from "./types";
-import { PARSER_VERSION } from "../../db/parsing-repository";
+import type { ExtractedBlock, LocatorType, ParseErrorCode, SourceType } from "./types";
+import { MAX_BLOCKS } from "./types";
+import { PARSER_VERSIONS } from "../../db/parsing-repository";
 
-export type ParserResult = { pages: ExtractedPage[]; parserVersion: string; rssBytes: number };
+export type ParserResult = { blocks: ExtractedBlock[]; parserVersion: string; rssBytes: number };
 export type ParseProgress = { page: number; total: number };
+const LOCATORS: LocatorType[] = ["page", "heading", "paragraph"];
 const fail = (code: ParseErrorCode, pages?: number) => Object.assign(new Error(code), { code, pages });
 
-export async function runParser(bytes: Uint8Array, options: { timeoutMs?: number; signal?: AbortSignal; onProgress?: (progress: ParseProgress) => void } = {}): Promise<ParserResult> {
+export async function runParser(
+  bytes: Uint8Array,
+  sourceType: SourceType,
+  options: { timeoutMs?: number; signal?: AbortSignal; onProgress?: (progress: ParseProgress) => void } = {},
+): Promise<ParserResult> {
   if (options.signal?.aborted) throw fail("worker_failed");
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--max-old-space-size=256", fileURLToPath(new URL("./runner.mjs", import.meta.url))], {
-      env: { PATH: process.env.PATH, NODE_ENV: "production" }, stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = spawn(process.execPath,
+      ["--max-old-space-size=256", fileURLToPath(new URL("./runner.mjs", import.meta.url)), sourceType], {
+        env: { PATH: process.env.PATH, NODE_ENV: "production" }, stdio: ["pipe", "pipe", "pipe"],
+      });
     const chunks: Buffer[] = [];
     let total = 0;
     let failure: ParseErrorCode | undefined;
@@ -50,15 +57,18 @@ export async function runParser(bytes: Uint8Array, options: { timeoutMs?: number
       try {
         const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (["invalid_pdf", "password_required", "limit_exceeded", "worker_failed"].includes(result.error)) {
-          // 超页数时子进程会带上实际页数，供上层展示「共 N 页，超过 200 页上限」。
+          // 超块数时子进程会带上实际块数，供上层展示「共 N 块，超过上限」。
           const pages = Number.isInteger(result.pages) && result.pages > 0 ? result.pages as number : undefined;
           reject(fail(result.error, pages)); return;
         }
-        if (result.parserVersion !== PARSER_VERSION || !Array.isArray(result.pages)
-          || !result.pages.length || result.pages.length > 200
-          || result.pages.some((p: ExtractedPage, i: number) => p.pageNumber !== i + 1 || typeof p.text !== "string"
-            || p.extractionStatus !== (p.text ? "text" : "no_text"))
-          || result.pages.reduce((n: number, p: ExtractedPage) => n + Buffer.byteLength(p.text), 0) > 5242880) throw new Error();
+        if (result.parserVersion !== PARSER_VERSIONS[sourceType] || !Array.isArray(result.blocks)
+          || !result.blocks.length || result.blocks.length > MAX_BLOCKS
+          || result.blocks.some((b: ExtractedBlock, i: number) => !LOCATORS.includes(b.locatorType)
+            || b.blockIndex !== i + 1 || typeof b.text !== "string"
+            || (b.locatorLabel !== null && typeof b.locatorLabel !== "string")
+            || (b.locatorType === "heading") !== (b.locatorLabel !== null)
+            || b.extractionStatus !== (b.text ? "text" : "no_text"))
+          || result.blocks.reduce((n: number, b: ExtractedBlock) => n + Buffer.byteLength(b.text), 0) > 5242880) throw new Error();
         resolve(result as ParserResult);
       } catch { reject(fail("worker_failed")); }
     });

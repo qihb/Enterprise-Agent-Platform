@@ -13,7 +13,7 @@ let admin: Pool;
 let app: Pool;
 const users: string[] = [];
 const userKey = () => { const value = `test:${randomUUID()}`; users.push(value); return value; };
-const citation = () => ({ documentId: randomUUID(), filename: "手册.pdf", pageNumber: 3, chunkIndex: 0, snippet: "单笔上限 5000 元" });
+const citation = () => ({ documentId: randomUUID(), filename: "手册.pdf", blockIndex: 3, locatorType: "page" as const, locatorLabel: null, chunkIndex: 0, snippet: "单笔上限 5000 元" });
 
 describe.skipIf(urls.some((url) => !url) || !encryptionKey)("真实多会话聊天记忆（仅专用测试库）", () => {
   beforeAll(async () => {
@@ -59,7 +59,7 @@ describe.skipIf(urls.some((url) => !url) || !encryptionKey)("真实多会话聊�
     expect(rows.every((row) => row.content === null && row.content_cipher instanceof Buffer)).toBe(true);
     const recent = await store.recent(created.id, 40);
     expect(recent.map((message) => message.content)).toEqual(["报销上限是多少", "单笔上限 5000 元"]);
-    expect(recent[1]!.citations?.[0]).toMatchObject({ filename: "手册.pdf", pageNumber: 3 });
+    expect(recent[1]!.citations?.[0]).toMatchObject({ filename: "手册.pdf", blockIndex: 3 });
     expect((await store.findSession(created.id))?.messageCount).toBe(2);
     expect((await store.findSession(created.id))?.title).toBe("报销上限是多少");
   });

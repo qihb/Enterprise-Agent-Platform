@@ -1,6 +1,7 @@
 import type { ChatMessage } from "../../adapters/llm/types";
 import type { Turn } from "../agent/types";
 import type { DocumentView } from "../documents/types";
+import { locatorText } from "../parsing/labels";
 import { documentListText } from "./policy";
 import type { RetrievedChunk } from "./retrieval";
 
@@ -81,7 +82,7 @@ export function buildRoundUser(input: {
       : documentListText(documents, restrictedDocumentIds)
     : "（资料库为空）";
   const body = chunks.length
-    ? chunks.map((chunk, index) => `[${index + 1}] ${chunk.filename} 第${chunk.pageNumber}页\n${chunk.text.trim()}`).join("\n\n")
+    ? chunks.map((chunk, index) => `[${index + 1}] ${chunk.filename} ${locatorText(chunk)}\n${chunk.text.trim()}`).join("\n\n")
     : "（无命中片段）";
   return `资料清单：\n${list}\n\n相关正文片段：\n${body}\n\n问题：${question}`;
 }

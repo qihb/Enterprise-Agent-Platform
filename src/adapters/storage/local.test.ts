@@ -22,7 +22,7 @@ afterEach(async () => {
 describe("受控加密文件", () => {
   it("保存的是密文，重新创建存储实例仍能读取原文", async () => {
     const { directory, store } = await setup();
-    const saved = await store.save(new Response(pdf).body);
+    const saved = await store.save(new Response(pdf).body, "pdf");
     const encrypted = await readFile(join(directory, saved.storageKey));
     expect(encrypted.includes(pdf)).toBe(false);
     const { LocalStorage } = await import(modulePath);
@@ -34,27 +34,27 @@ describe("受控加密文件", () => {
 
   it("同一内容哈希相同，存储标识不同", async () => {
     const { store } = await setup();
-    const one = await store.save(new Response(pdf).body);
-    const two = await store.save(new Response(pdf).body);
+    const one = await store.save(new Response(pdf).body, "pdf");
+    const two = await store.save(new Response(pdf).body, "pdf");
     expect(one.contentHash).toBe(two.contentHash);
     expect(one.storageKey).not.toBe(two.storageKey);
   });
 
   it("拒绝假 PDF 并清理临时文件", async () => {
     const { directory, store } = await setup();
-    await expect(store.save(new Response("not a PDF").body)).rejects.toMatchObject({ code: "invalid_pdf" });
+    await expect(store.save(new Response("not a PDF").body, "pdf")).rejects.toMatchObject({ code: "invalid_pdf" });
     expect(await readdir(directory)).toEqual([]);
   });
 
   it("流式超限时拒绝保存且不残留文件", async () => {
     const { directory, store } = await setup();
-    await expect(store.save(new Response(pdf).body, 8)).rejects.toMatchObject({ code: "too_large" });
+    await expect(store.save(new Response(pdf).body, "pdf", 8)).rejects.toMatchObject({ code: "too_large" });
     expect(await readdir(directory)).toEqual([]);
   });
 
   it("拒绝空流", async () => {
     const { store } = await setup();
-    await expect(store.save(null)).rejects.toMatchObject({ code: "invalid_pdf" });
+    await expect(store.save(null, "pdf")).rejects.toMatchObject({ code: "invalid_pdf" });
   });
 
   it("不接受路径穿越或用户自定义存储标识", async () => {
@@ -65,7 +65,7 @@ describe("受控加密文件", () => {
 
   it("不沿符号链接读取文件", async () => {
     const { directory, store } = await setup();
-    const saved = await store.save(new Response(pdf).body);
+    const saved = await store.save(new Response(pdf).body, "pdf");
     const other = `${saved.id.slice(0, -1)}${saved.id.endsWith("a") ? "b" : "a"}.pdf.enc`;
     await symlink(join(directory, saved.storageKey), join(directory, other));
     await expect(store.read(other)).rejects.toMatchObject({ code: "storage_failed" });
@@ -73,7 +73,7 @@ describe("受控加密文件", () => {
 
   it("错密钥拒绝解密，不返回损坏内容", async () => {
     const { directory, store } = await setup();
-    const saved = await store.save(new Response(pdf).body);
+    const saved = await store.save(new Response(pdf).body, "pdf");
     const { LocalStorage } = await import(modulePath);
     await expect(new LocalStorage(directory, "cd".repeat(32)).read(saved.storageKey))
       .rejects.toMatchObject({ code: "storage_failed" });
@@ -81,7 +81,7 @@ describe("受控加密文件", () => {
 
   it("删除可以重试，删除后不能读取", async () => {
     const { store } = await setup();
-    const saved = await store.save(new Response(pdf).body);
+    const saved = await store.save(new Response(pdf).body, "pdf");
     await store.remove(saved.storageKey);
     await store.remove(saved.storageKey);
     await expect(store.read(saved.storageKey)).rejects.toMatchObject({ code: "not_found" });

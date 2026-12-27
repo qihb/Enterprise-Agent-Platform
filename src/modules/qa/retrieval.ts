@@ -1,4 +1,5 @@
 import type { KeywordHit, VectorHit } from "../../db/qa-repository";
+import type { LocatorType } from "../parsing/types";
 import type { ChunkCrypto } from "./crypto";
 
 // RRF：以 1/(k + 名次) 累加各召回路的名次，k 越大越弱化单路头名，避免任一路独裁。
@@ -12,7 +13,9 @@ export const RERANK_WEIGHT = 0.01;
 export type RetrievedChunk = {
   documentId: string;
   filename: string;
-  pageNumber: number;
+  blockIndex: number;
+  locatorType: LocatorType;
+  locatorLabel: string | null;
   chunkIndex: number;
   score: number;
   text: string;
@@ -89,11 +92,12 @@ export async function retrieve(
     let body: string;
     try {
       body = crypto.decrypt(hit.textCipher, {
-        documentId: hit.documentId, jobId: hit.jobId, pageNumber: hit.pageNumber, chunkIndex: hit.chunkIndex,
+        documentId: hit.documentId, jobId: hit.jobId, blockIndex: hit.blockIndex, chunkIndex: hit.chunkIndex,
       });
     } catch { continue; }
     candidates.push({
-      chunk: { documentId: hit.documentId, filename: hit.filename, pageNumber: hit.pageNumber, chunkIndex: hit.chunkIndex, score, text: body },
+      chunk: { documentId: hit.documentId, filename: hit.filename, blockIndex: hit.blockIndex,
+        locatorType: hit.locatorType, locatorLabel: hit.locatorLabel, chunkIndex: hit.chunkIndex, score, text: body },
       rerank: score + RERANK_WEIGHT * coverage(query, body),
     });
   }

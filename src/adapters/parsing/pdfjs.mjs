@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 export const PARSER_VERSION = `pdfjs-${version}/lines-v1`;
 const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
 
-export async function extractPdf(bytes, { maxPages = 200, maxTextBytes = 5 * 1024 * 1024, onProgress } = {}) {
+export async function extractPdf(bytes, { maxPages = 5000, maxTextBytes = 5 * 1024 * 1024, onProgress } = {}) {
   const loading = getDocument({
     data: new Uint8Array(bytes), useSystemFonts: false,
     standardFontDataUrl: `${pathToFileURL(join(root, "standard_fonts")).href}/`,
@@ -40,7 +40,7 @@ export async function extractPdf(bytes, { maxPages = 200, maxTextBytes = 5 * 102
       text = text.replace(/[ \t]+\n/g, "\n").trim();
       total += Buffer.byteLength(text, "utf8");
       if (total > maxTextBytes) throw Object.assign(new Error("limit_exceeded"), { code: "limit_exceeded" });
-      pages.push({ pageNumber, text, extractionStatus: text ? "text" : "no_text" });
+      pages.push({ blockIndex: pageNumber, locatorType: "page", locatorLabel: null, text, extractionStatus: text ? "text" : "no_text" });
       page.cleanup();
       onProgress?.({ pageNumber, totalPages: pdf.numPages });
     }

@@ -39,8 +39,8 @@ describe("资料页面状态", () => {
   it("未提取到正文时给出扫描件提示，解析失败时透出具体原因", async () => {
     const { parseHint } = await import(modulePath);
     expect(parseHint("no_text")).toContain("扫描件");
-    expect(parseHint("failed", "limit_exceeded")).toContain("200 页");
-    expect(parseHint("failed", "limit_exceeded", 213)).toContain("共 213 页");
+    expect(parseHint("failed", "limit_exceeded")).toContain("5000 块");
+    expect(parseHint("failed", "limit_exceeded", 213)).toContain("共 213 页/块");
     expect(parseHint("failed", "invalid_pdf")).toContain("损坏");
     expect(parseHint("failed", null)).toBeNull();
     expect(parseHint("succeeded")).toBeNull();

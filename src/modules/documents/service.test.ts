@@ -60,7 +60,7 @@ async function setup() {
 describe("资料功能（数据库替身，不算真实入库验证）", () => {
   it("上传结果只包含页面字段，不泄漏存储路径和所有者", async () => {
     const { service } = await setup();
-    const result = await service.upload("资料.pdf", new Response(pdf).body);
+    const result = await service.upload("资料.pdf", "pdf", new Response(pdf).body);
     expect(result.document.filename).toBe("资料.pdf");
     expect(result.document.status).toBe("stored");
     expect(result.document).not.toHaveProperty("storageKey");
@@ -69,7 +69,7 @@ describe("资料功能（数据库替身，不算真实入库验证）", () => {
   });
   it("列表带上解析状态与进度：无任务为尚未解析，有任务时透传且不泄漏存储字段", async () => {
     const { service, records } = await setup();
-    await service.upload("资料.pdf", new Response(pdf).body);
+    await service.upload("资料.pdf", "pdf", new Response(pdf).body);
     const [listed] = await service.list();
     expect(listed).toMatchObject({ filename: "资料.pdf", status: "stored", parseStatus: null, parseProgress: 0, parseTotal: 0, parseError: null });
     expect(listed).not.toHaveProperty("storageKey");
@@ -84,8 +84,8 @@ describe("资料功能（数据库替身，不算真实入库验证）", () => {
   });
   it("重复上传返回同一资料，并清理多余文件", async () => {
     const { service, directory } = await setup();
-    const first = await service.upload("one.pdf", new Response(pdf).body);
-    const second = await service.upload("two.pdf", new Response(pdf).body);
+    const first = await service.upload("one.pdf", "pdf", new Response(pdf).body);
+    const second = await service.upload("two.pdf", "pdf", new Response(pdf).body);
     expect(second.document.id).toBe(first.document.id);
     expect(second.duplicate).toBe(true);
     expect(await readdir(directory)).toHaveLength(1);
@@ -93,35 +93,35 @@ describe("资料功能（数据库替身，不算真实入库验证）", () => {
   it("数据库写入明确失败时清理未关联文件", async () => {
     const { service, repository, directory } = await setup();
     repository.create = async () => { throw new Error("database unavailable"); };
-    await expect(service.upload("test.pdf", new Response(pdf).body)).rejects.toThrow();
+    await expect(service.upload("test.pdf", "pdf", new Response(pdf).body)).rejects.toThrow();
     expect(await readdir(directory)).toEqual([]);
   });
   it("COMMIT 不确定时保留文件供核对", async () => {
     const { service, repository, directory } = await setup();
     const { DocumentError } = await import("./errors");
     repository.create = async () => { throw new DocumentError("save_uncertain"); };
-    await expect(service.upload("test.pdf", new Response(pdf).body)).rejects.toMatchObject({ code: "save_uncertain" });
+    await expect(service.upload("test.pdf", "pdf", new Response(pdf).body)).rejects.toMatchObject({ code: "save_uncertain" });
     expect(await readdir(directory)).toHaveLength(1);
   });
   it("去重副本清理失败仍返回已有文档并提示待清理", async () => {
     const { service, store } = await setup();
-    const first = await service.upload("first.pdf", new Response(pdf).body);
+    const first = await service.upload("first.pdf", "pdf", new Response(pdf).body);
     store.remove = async () => { throw new Error("disk unavailable"); };
-    await expect(service.upload("second.pdf", new Response(pdf).body)).resolves.toMatchObject({
+    await expect(service.upload("second.pdf", "pdf", new Response(pdf).body)).resolves.toMatchObject({
       document: { id: first.document.id, filename: "first.pdf" }, duplicate: true, duplicateCleanupPending: true,
     });
   });
   it("删除提交不确定时不得清理文件", async () => {
     const { service, repository, directory } = await setup();
     const { DocumentError } = await import("./errors");
-    const saved = await service.upload("test.pdf", new Response(pdf).body);
+    const saved = await service.upload("test.pdf", "pdf", new Response(pdf).body);
     repository.markDeleted = async () => { throw new DocumentError("save_uncertain"); };
     await expect(service.remove(saved.document.id)).rejects.toMatchObject({ code: "save_uncertain" });
     expect(await readdir(directory)).toHaveLength(1);
   });
   it("文件清理失败后保持停用状态且允许重试", async () => {
     const { service, store, records } = await setup();
-    const saved = await service.upload("test.pdf", new Response(pdf).body);
+    const saved = await service.upload("test.pdf", "pdf", new Response(pdf).body);
     const remove = store.remove.bind(store);
     store.remove = async () => { throw new Error("disk unavailable"); };
     await expect(service.remove(saved.document.id)).resolves.toEqual({ cleanupPending: true });
@@ -132,7 +132,7 @@ describe("资料功能（数据库替身，不算真实入库验证）", () => {
   });
   it("删除先停用记录，之后不能读取，清理可重试", async () => {
     const { service, records, directory } = await setup();
-    const saved = await service.upload("test.pdf", new Response(pdf).body);
+    const saved = await service.upload("test.pdf", "pdf", new Response(pdf).body);
     expect((await service.file(saved.document.id)).data).toEqual(pdf);
     await service.remove(saved.document.id);
     expect(records[0].status).toBe("deleted");
@@ -147,14 +147,14 @@ describe("资料功能（数据库替身，不算真实入库验证）", () => {
   });
   it("有权读取的记录缺失加密文件时报告存储故障", async () => {
     const { service, store } = await setup();
-    const saved = await service.upload("test.pdf", new Response(pdf).body);
+    const saved = await service.upload("test.pdf", "pdf", new Response(pdf).body);
     const { DocumentError } = await import("./errors");
     store.read = async () => { throw new DocumentError("not_found"); };
     await expect(service.file(saved.document.id)).rejects.toMatchObject({ code: "storage_failed" });
   });
   it("人工修正资料类型：受控词表内可取，越权与非法取值都被拒绝", async () => {
     const { service } = await setup();
-    const saved = await service.upload("制度.pdf", new Response(pdf).body);
+    const saved = await service.upload("制度.pdf", "pdf", new Response(pdf).body);
     await expect(service.setType(saved.document.id, "制度")).resolves.toMatchObject({ document: { documentType: "制度" } });
     await expect(service.setType(saved.document.id, "不存在的类型")).rejects.toMatchObject({ code: "invalid_type" });
     await expect(service.setType("not-a-uuid", "制度")).rejects.toMatchObject({ code: "not_found" });
@@ -162,7 +162,7 @@ describe("资料功能（数据库替身，不算真实入库验证）", () => {
   });
   it("独立外发开关：只切换外发许可、不改共享范围，非法取值与缺失资料都被拒绝", async () => {
     const { service, records } = await setup();
-    const saved = await service.upload("简历.pdf", new Response(pdf).body);
+    const saved = await service.upload("简历.pdf", "pdf", new Response(pdf).body);
     await expect(service.setExternalAllowed(saved.document.id, true))
       .resolves.toMatchObject({ document: { externalAllowed: true, shareScope: "private" } });
     expect(records[0].shareScope).toBeUndefined();

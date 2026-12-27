@@ -28,7 +28,15 @@ async function repository() {
   const { PgQa } = await import(modulePath);
   return new PgQa(app);
 }
-const embedded = (pageNumber: number, chunkIndex: number, text: string) => ({ pageNumber, chunkIndex, text, embedding: vector(chunkIndex) });
+const embedded = (blockIndex: number, chunkIndex: number, text: string) => ({ blockIndex, chunkIndex, text, embedding: vector(chunkIndex) });
+// 召回需要块表（document_blocks）提供定位符；生产由解析阶段先写块、索引阶段再写分块，测试需补齐对应块行。
+async function addBlocks(documentId: string, jobId: string, indices: number[]) {
+  for (const blockIndex of indices) {
+    await admin.query(`INSERT INTO eap.document_blocks
+      (document_id,job_id,block_index,locator_type,locator_label,text_ciphertext,text_length,extraction_status)
+      VALUES ($1,$2,$3,'page',NULL,$4,1,'text')`, [documentId, jobId, blockIndex, randomBytes(32)]);
+  }
+}
 
 describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试库）", () => {
   beforeAll(async () => {
@@ -43,7 +51,7 @@ describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试�
     const owned = ids.splice(0);
     if (!owned.length) return;
     await admin.query("DELETE FROM eap.document_chunks WHERE document_id = ANY($1::uuid[])", [owned]);
-    await admin.query("DELETE FROM eap.document_pages WHERE document_id = ANY($1::uuid[])", [owned]);
+    await admin.query("DELETE FROM eap.document_blocks WHERE document_id = ANY($1::uuid[])", [owned]);
     await admin.query("DELETE FROM eap.document_parse_jobs WHERE document_id = ANY($1::uuid[])", [owned]);
     await admin.query("DELETE FROM eap.audit_events WHERE document_id = ANY($1::uuid[])", [owned]);
     await admin.query("DELETE FROM eap.document_acl WHERE document_id = ANY($1::uuid[])", [owned]);
@@ -60,17 +68,17 @@ describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试�
       embeddingModel: "Xenova/bge-small-zh-v1.5", embeddingVersion: "local-cls-normalized-v1",
     }, crypto);
     expect(ok).toBe(true);
-    const rows = await admin.query<{ chunk_index: number; text_cipher: Buffer; search_text: string; char_count: number; dim: number; model: string; version: string; page_no: number }>(
+    const rows = await admin.query<{ chunk_index: number; text_cipher: Buffer; search_text: string; char_count: number; dim: number; model: string; version: string; block_index: number }>(
       `SELECT chunk_index, text_cipher, search_text, char_count, vector_dims(embedding) AS dim,
-        embedding_model AS model, embedding_version AS version, page_no
+        embedding_model AS model, embedding_version AS version, block_index
        FROM eap.document_chunks WHERE document_id = $1 ORDER BY chunk_index`, [id]);
     expect(rows.rows).toHaveLength(2);
     expect(rows.rows.map((row) => row.chunk_index)).toEqual([0, 1]);
-    expect(rows.rows.map((row) => row.page_no)).toEqual([1, 1]);
+    expect(rows.rows.map((row) => row.block_index)).toEqual([1, 1]);
     expect(rows.rows[0]).toMatchObject({ search_text: "第一块正文", char_count: 5, dim: 512,
       model: "Xenova/bge-small-zh-v1.5", version: "local-cls-normalized-v1" });
     expect(rows.rows[0].text_cipher.includes(Buffer.from("第一块正文"))).toBe(false);
-    expect(crypto.decrypt(rows.rows[1].text_cipher, { documentId: id, jobId: job.id, pageNumber: 1, chunkIndex: 1 })).toBe("第二块正文");
+    expect(crypto.decrypt(rows.rows[1].text_cipher, { documentId: id, jobId: job.id, blockIndex: 1, chunkIndex: 1 })).toBe("第二块正文");
   });
 
   it("无嵌入时三列留空，关键词检索仍可用", async () => {
@@ -78,7 +86,7 @@ describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试�
     const job = await new PgParsing(app).enqueue(id);
     await (await repository()).replaceChunks({
       documentId: id, jobId: job.id,
-      chunks: [{ pageNumber: 2, chunkIndex: 0, text: "仅关键词可召回", embedding: null }],
+      chunks: [{ blockIndex: 2, chunkIndex: 0, text: "仅关键词可召回", embedding: null }],
       embeddingModel: null, embeddingVersion: null,
     }, crypto);
     const row = (await admin.query<{ embedding: null; model: null; version: null; search_text: string }>(
@@ -110,15 +118,15 @@ describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试�
     }
   });
 
-  it("结构性非法输入被拒绝：块序不连续、页码越界、空文本、有嵌入缺模型", async () => {
+  it("结构性非法输入被拒绝：块序不连续、块序越界、空文本、有嵌入缺模型", async () => {
     const id = await document();
     const job = await new PgParsing(app).enqueue(id);
     const repo = await repository();
     const base = { documentId: id, jobId: job.id, embeddingModel: "m", embeddingVersion: "v" };
     for (const chunks of [
       [embedded(1, 1, "跳号")],
-      [{ pageNumber: 0, chunkIndex: 0, text: "页码", embedding: null }],
-      [{ pageNumber: 1, chunkIndex: 0, text: "", embedding: null }],
+      [{ blockIndex: 0, chunkIndex: 0, text: "块序", embedding: null }],
+      [{ blockIndex: 1, chunkIndex: 0, text: "", embedding: null }],
       [embedded(1, 0, "缺模型")],
     ]) {
       const batch = { ...base, chunks, embeddingModel: chunks[0].text === "缺模型" ? null : "m" };
@@ -154,16 +162,18 @@ describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试�
     // 有权查看的资料走应用写入路径；无权查看的资料由管理员直接写入等价分块，验证 ACL 仍将其排除。
     const job = await new PgParsing(app).enqueue(visible);
     await (await repository()).replaceChunks({ documentId: visible, jobId: job.id,
-      chunks: [{ pageNumber: 1, chunkIndex: 0, text, embedding: null }],
+      chunks: [{ blockIndex: 1, chunkIndex: 0, text, embedding: null }],
       embeddingModel: null, embeddingVersion: null }, crypto);
     const hiddenJob = await admin.query<{ id: string }>(`INSERT INTO eap.document_parse_jobs (id,document_id,parser_version)
       VALUES ($1,$2,'test') RETURNING id`, [randomUUID(), hidden]);
     await admin.query(`INSERT INTO eap.document_chunks
-      (document_id,job_id,page_no,chunk_index,text_cipher,search_text,char_count) VALUES ($1,$2,1,0,$3,$4,$5)`,
-    [hidden, hiddenJob.rows[0].id, crypto.encrypt(text, { documentId: hidden, jobId: hiddenJob.rows[0].id, pageNumber: 1, chunkIndex: 0 }), text, [...text].length]);
+      (document_id,job_id,block_index,chunk_index,text_cipher,search_text,char_count) VALUES ($1,$2,1,0,$3,$4,$5)`,
+    [hidden, hiddenJob.rows[0].id, crypto.encrypt(text, { documentId: hidden, jobId: hiddenJob.rows[0].id, blockIndex: 1, chunkIndex: 0 }), text, [...text].length]);
+    await addBlocks(visible, job.id, [1]);
+    await addBlocks(hidden, hiddenJob.rows[0].id, [1]);
     const hits = await (await repository()).keywordHits({ query: token, limit: 10 });
     expect(hits.map((hit: { documentId: string }) => hit.documentId)).toEqual([visible]);
-    expect(hits[0]).toMatchObject({ pageNumber: 1, chunkIndex: 0, filename: "qa-test.pdf" });
+    expect(hits[0]).toMatchObject({ blockIndex: 1, chunkIndex: 0, filename: "qa-test.pdf" });
     expect(hits[0].similarity).toBeGreaterThan(0);
     expect(hits[0].textCipher).toBeInstanceOf(Buffer);
   });
@@ -172,8 +182,9 @@ describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试�
     const id = await document();
     const job = await new PgParsing(app).enqueue(id);
     await (await repository()).replaceChunks({ documentId: id, jobId: job.id,
-      chunks: [embedded(1, 0, "近邻"), { pageNumber: 1, chunkIndex: 1, text: "关键词块", embedding: null }, embedded(1, 2, "远邻")],
+      chunks: [embedded(1, 0, "近邻"), { blockIndex: 1, chunkIndex: 1, text: "关键词块", embedding: null }, embedded(1, 2, "远邻")],
       embeddingModel: "m", embeddingVersion: "v" }, crypto);
+    await addBlocks(id, job.id, [1]);
     const hits = await (await repository()).vectorHits({ embedding: vector(0), limit: 10, documentId: id });
     expect(hits.map((hit: { chunkIndex: number }) => hit.chunkIndex)).toEqual([0, 2]);
     expect(hits[0].distance).toBeLessThan(hits[1].distance);
@@ -186,8 +197,9 @@ describe.skipIf(urls.some((url) => !url))("真实分块落库（仅专用测试�
     for (const id of [a, b]) {
       const job = await new PgParsing(app).enqueue(id);
       await (await repository()).replaceChunks({ documentId: id, jobId: job.id,
-        chunks: [{ pageNumber: 1, chunkIndex: 0, text: `${token} 共享关键词`, embedding: null }],
+        chunks: [{ blockIndex: 1, chunkIndex: 0, text: `${token} 共享关键词`, embedding: null }],
         embeddingModel: null, embeddingVersion: null }, crypto);
+      await addBlocks(id, job.id, [1]);
     }
     const hits = await (await repository()).keywordHits({ query: token, limit: 10, documentId: a });
     expect(hits.map((hit: { documentId: string }) => hit.documentId)).toEqual([a]);

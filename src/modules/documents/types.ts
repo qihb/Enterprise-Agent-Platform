@@ -1,6 +1,6 @@
 import type { SavedFile } from "../../adapters/storage/local";
 import type { DocumentAccessScope } from "../../db/authz";
-import type { ParseErrorCode, ParseStatus } from "../parsing/types";
+import type { ParseErrorCode, ParseStatus, SourceType } from "../parsing/types";
 
 export type DocumentStatus = "stored" | "deleted";
 export type DocumentShareScope = "private" | "department";
@@ -25,6 +25,7 @@ export type DocumentRecord = SavedFile & {
 };
 
 export type DocumentView = Pick<DocumentRecord, "id" | "filename" | "sizeBytes" | "createdAt" | "status" | "cleanupPending"> & {
+  sourceType: SourceType;
   shareScope?: DocumentShareScope;
   departmentId?: string | null;
   publishedAt?: string | null;
@@ -81,6 +82,7 @@ export function documentView(
     createdAt,
     status,
     cleanupPending: Boolean(cleanupPending),
+    sourceType: record.sourceType,
     shareScope,
     departmentId,
     publishedAt: record.publishedAt ?? null,

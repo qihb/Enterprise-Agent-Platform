@@ -1,6 +1,7 @@
 import type { FileStorage } from "../../adapters/storage/local";
 import { LEGACY_LOCAL_ACTOR, type DocumentAccessScope } from "../../db/authz";
 import type { ActorContext } from "../auth/types";
+import type { SourceType } from "../parsing/types";
 import { DocumentError, UUID } from "./errors";
 import { isDocumentType } from "./taxonomy";
 import {
@@ -43,11 +44,11 @@ export class DocumentService {
     return { document: documentView(record, this.access) };
   }
 
-  async upload(filename: string, body: ReadableStream<Uint8Array> | null) {
+  async upload(filename: string, sourceType: SourceType, body: ReadableStream<Uint8Array> | null) {
     if (this.actor && !this.actor.canUpload) {
       throw new DocumentError("upload_forbidden");
     }
-    const saved = await this.storage.save(body);
+    const saved = await this.storage.save(body, sourceType);
     let result;
     try {
       result = await this.repository.create({ ...saved, filename, ownerId: this.access.userKey }, this.access);

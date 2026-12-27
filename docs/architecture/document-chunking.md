@@ -1,24 +1,24 @@
 # 文档分块与索引 · 设计说明
 
-更新日期：2026-12-26。本文只讲正文发布后的分块与索引；问答编排见[统一问答架构](qa-agent-architecture.md)。
+更新日期：2026-12-27。本文只讲正文发布后的分块与索引；问答编排见[统一问答架构](qa-agent-architecture.md)。
 
-> 本文针对「`publish()` 之后卡住」的理解盲点，把那之后的全部加工彻底拆开。理解前提：`publish()` 完成即逐页密文正文已入 `eap.document_pages`。
+> 本文针对「`publish()` 之后卡住」的理解盲点，把那之后的全部加工彻底拆开。理解前提：`publish()` 完成即逐块密文正文已入 `eap.document_blocks`。
 
 ---
 
 # 0. 先建立数据全景：三张表，三种粒度
 
-一份 PDF 解析完，数据分三层存：
+一份资料（PDF 或 DOCX）解析完，数据分三层存：
 
 | 表 | 粒度 | 存什么 | 用途 |
 |---|---|---|---|
 | `eap.documents` | 1 行/文档 | 文件名、大小、hash、状态 | 档案元数据 |
-| `eap.document_pages` | 1 行/页 | 逐页**密文**正文 + 长度 | 「给人看原文」 |
+| `eap.document_blocks` | 1 行/块 | 逐块**密文**正文 + 长度 + 定位符（页 / 标题 / 段） | 「给人看原文」 |
 | `eap.document_chunks` | 1 行/块 | 块的密文 + 明文 + 512维向量 | 「给检索用」 |
 
 `publish()` 只填完了第二张表。**第三张表就是 publish 之后要填的**，由 `indexDocument` 负责。
 
-为什么不能直接用 `document_pages` 检索？两个原因：
+为什么不能直接用 `document_blocks` 检索？两个原因：
 1. **粒度太粗**：一页可能几千字，做成一个向量语义被平均掉，命中还定位不到句子。
 2. **那列是纯密文**：加密后没法做模糊匹配/向量检索。
 
@@ -134,22 +134,22 @@ current = ""
 
 如果 P3 是 380 字（≤400 所以不硬切），在例 C 第③步 `tail(60)+1+380=441 >400` → 丢 tail，`current=380`。**块与块之间就没有重叠了**。也就是说重叠是「有余量才加」。
 
-## 1.4 `chunkPages`：跨页分配**全局连续** chunkIndex
+## 1.4 `chunkBlocks`：跨块分配**全局连续** chunkIndex
 
 ```
-for each page:
-  for each text of chunkPage(page.text):
-     chunks.push({ pageNumber: page.pageNumber, chunkIndex: chunks.length, text })
+for each block:
+  for each text of chunkPage(block.text):
+     chunks.push({ blockIndex: block.blockIndex, chunkIndex: chunks.length, text })
 ```
 
-注意 `chunkIndex: chunks.length` 是**跨所有页累加**的，不按页归零：
+注意 `chunkIndex: chunks.length` 是**跨所有块累加**的，不按块归零：
 
 ```
-第1页 → chunkIndex 0, 1
-第2页 → chunkIndex 2, 3, 4     ← 接着数，不是从 0 重来
+第1块 → chunkIndex 0, 1
+第2块 → chunkIndex 2, 3, 4     ← 接着数，不是从 0 重来
 ```
 
-**为什么全局连续？** 因为 DB 主键是 `(document_id, chunk_index)`。若每页都从 0 开始，第 2 页的 0 会和第 1 页的 0 主键冲突。`page_no` 是**另一个独立列**，用来记录「这个块属于第几页」，供之后引用回原文页码。
+**为什么全局连续？** 因为 DB 主键是 `(document_id, chunk_index)`。若每块都从 0 开始，第 2 块的 0 会和第 1 块的 0 主键冲突。`block_index` 是**另一个独立列**，用来记录「这个块属于哪一块（PDF 即第几页，DOCX 即第几个标题 / 段落）」，供之后引用回定位。
 
 ---
 
@@ -171,7 +171,7 @@ for each page:
 1. **确定性 + 可测**：同样的输入必得同样的块，便于写单测（[chunking.test.ts](../../src/modules/qa/chunking.test.ts)）和排查。
 2. **零额外依赖**：不引入分句器/tokenizer/语义模型，本地进程轻。
 3. **块长有硬上界**：单块 ≤400 字，适配 `bge-small` 的 512 token 窗口，不会超长被模型截断。
-4. **与页边界对齐**：`pageNumber` 保留下来，检索命中后能精确跳回「第几页」。
+4. **与块边界对齐**：`blockIndex` 保留下来，检索命中后能精确跳回「第几页 / 哪个标题 / 哪一段」。
 5. **重叠兜底切点**：页内封块时尝试复制上块末尾 60 字，正常段落换块和硬切都可能产生搭接；装不下就不加搭接。
 6. **暗合「递归切分」思路**：优先尊重最大的分隔符（空行段落），其次才退化到硬切——这类方案在 RAG 里是公认够用的基线。
 
@@ -179,19 +179,19 @@ for each page:
 
 ---
 
-# 3. 拆完怎么落库（[qa-repository.ts](../../src/db/qa-repository.ts) + [003_document_qa.sql](../../src/db/migrations/003_document_qa.sql)）
+# 3. 拆完怎么落库（[qa-repository.ts](../../src/db/qa-repository.ts) + [003_document_qa.sql](../../src/db/migrations/003_document_qa.sql) + [015_document_blocks.sql](../../src/db/migrations/015_document_blocks.sql)）
 
 ![落库事务与降级](./images/03-persist-and-degrade.png)
 
 ## 3.1 块对象 → 表字段的映射
 
-`chunkPages` 产出的是 `{pageNumber, chunkIndex, text}`，再加 `embedding`，落库时这样对应：
+`chunkBlocks` 产出的是 `{blockIndex, chunkIndex, text}`，再加 `embedding`，落库时这样对应：
 
 | 内存对象 | 列名 | 类型/约束 | 说明 |
 |---|---|---|---|
 | `documentId` | `document_id` | uuid, PK 一半 | 哪份文档 |
 | `chunkIndex` | `chunk_index` | int, 0~4095, PK 一半 | 全局块序号，**唯一标识块** |
-| `pageNumber` | `page_no` | int, 1~200 | 属于第几页（元数据） |
+| `blockIndex` | `block_index` | int, 1~5000 | 属于哪一块（PDF 即第几页） |
 | `jobId` | `job_id` | uuid, FK | 关联解析任务 |
 | `text`（经加密） | `text_cipher` | bytea, 28~1048604 字节 | **密文**，供展示/解密引用 |
 | `text`（原文） | `search_text` | text, 1~1048576 | **明文**！供关键词路 |
@@ -209,12 +209,13 @@ for each page:
 
 ```
 key = HKDF-SHA256(masterKey, salt="eap-chunk-v1", info="document-chunk-text", 32字节)
-aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
+aad = JSON.stringify([2, documentId, jobId, blockIndex, chunkIndex])
 密文 = iv(12) || authTag(16) || AES-256-GCM(text, key, iv, aad)
 ```
 
-- 用**独立派生密钥**（salt/info 与整页密文不同），块密文与页密文互不通用；
-- AAD 绑定了文档/任务/页/块四个值 → 密文**不能**跨文档、跨页、跨块位置重用（挪位置就解密失败）；
+- 用**独立派生密钥**（salt/info 与整页密文不同），块密文与块密文互不通用；
+- AAD 绑定了文档/任务/块/块内序号四个值 → 密文**不能**跨文档、跨块、跨块位置重用（挪位置就解密失败）；
+- `blockIndex` 数值口径不变：PDF 的块序号与页号同值，存量密文继续可解密；
 - 解密时校验长度范围（28~1048604 字节），失败抛 `storage_failed`。
 
 ## 3.3 事务里的读写顺序
@@ -225,7 +226,7 @@ aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
 1. 结构校验（内存里先做，不合法直接 database_failed）
    - 块数 ≤ 4096
    - chunkIndex 必须是 0..N-1 连续（new Set 去重后个数==总数，且逐个 == index）
-   - pageNumber 是 1..200 整数
+   - blockIndex 是 1..5000 整数
    - text 非空、≤1048576 码点
    - 有向量就必须有 model+version
 2. 先给每块生成密文（内存里）
@@ -248,9 +249,9 @@ aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
 
 - **主键** `(document_id, chunk_index)` → 定位块、整篇替换去重；
 - **外键** `(job_id, document_id) → document_parse_jobs(id, document_id) ON DELETE RESTRICT` → 任务没删块就不能删；
-- **CHECK**：`page_no 1..200`、`chunk_index 0..4095`、`(embedding IS NULL)=(embedding_model IS NULL)`（三者同空同有）；
+- **CHECK**：`block_index 1..5000`、`chunk_index 0..4095`、`(embedding IS NULL)=(embedding_model IS NULL)`（三者同空同有）；
 - **索引**（给阶段 2 检索用）：
-  - `btree(document_id, page_no)` — 按文档/页取块；
+  - `btree(document_id, block_index)` — 按文档/块取块；
   - `gin(search_text gin_trgm_ops)` — **关键词路**（模糊匹配）；
   - `hnsw(embedding vector_cosine_ops)` — **向量路**（近邻检索）。
 - **权限**：`eap_v1_app` 只有 `SELECT/INSERT/DELETE`，**没有 UPDATE**（集成测试专门断言改块会报 `42501`）。
@@ -259,14 +260,14 @@ aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
 
 # 4. 一条数据从文本到落库的完整旅程（带真实值）
 
-假设文档 `id=doc-a1…`，解析任务 `job=c3…`，共 2 页。第 1 页产出 1 块，第 2 页是按例 C 的那个 5 段页。
+假设文档 `id=doc-a1…`，解析任务 `job=c3…`，共 2 块。第 1 块产出 1 块，第 2 块是按例 C 的那个 5 段块。
 
 **分块后（内存）：**
 ```
-[{pageNumber:1, chunkIndex:0, text:"<第1页正文>"},
- {pageNumber:2, chunkIndex:1, text:"P1\nP2"},      // 301字
- {pageNumber:2, chunkIndex:2, text:"…tail\nP3\nP4"},// 362字
- {pageNumber:2, chunkIndex:3, text:"…tail\nP5"}]    // 211字
+[{blockIndex:1, chunkIndex:0, text:"<第1块正文>"},
+ {blockIndex:2, chunkIndex:1, text:"P1\nP2"},      // 301字
+ {blockIndex:2, chunkIndex:2, text:"…tail\nP3\nP4"},// 362字
+ {blockIndex:2, chunkIndex:3, text:"…tail\nP5"}]    // 211字
 ```
 
 **嵌入后：** 每个 `text` 得到 512 个 float，`embeddingModel="Xenova/bge-small-zh-v1.5"`、`embeddingVersion="local-cls-normalized-v1"`。
@@ -279,7 +280,7 @@ aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
 |---|---|
 | document_id | `doc-a1…` |
 | job_id | `c3…` |
-| page_no | `2` |
+| block_index | `2` |
 | chunk_index | `1` |
 | text_cipher | `<iv+tag+密文的字节串>` |
 | search_text | `P1\nP2`（明文，301 字） |
@@ -300,17 +301,17 @@ aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
 |---|---|---|---|
 | `document_chunks` **0 行** | 解析未完成，或刚发布正文、索引尚未结束 | `SELECT status FROM eap.document_parse_jobs` | 检查任务状态；`partial` 也可能有可索引的文本页 |
 | `document_chunks` **0 行** | 归属/ACL 不符 → `accessibleForWorker()` 返回 false（**静默**） | `SELECT owner_id,status FROM eap.documents`；`SELECT * FROM eap.document_acl` | status 必须为 `stored`，且所有者本人有未撤销的 `can_read` ACL |
-| `document_chunks` **0 行** | 整页无文本（no_text） | `SELECT extraction_status FROM eap.document_pages` | 扫描件/图片 PDF 无文本层，属预期 |
-| `document_chunks` **0 行** | 索引未发布 | worker 日志 `分块索引未完成，逐页正文已保留。` | 核查迁移、权限、维度和块数；通用日志不附索引异常堆栈 |
+| `document_chunks` **0 行** | 整块无文本（no_text） | `SELECT extraction_status FROM eap.document_blocks` | 扫描件/图片 PDF 无文本层，属预期 |
+| `document_chunks` **0 行** | 索引未发布 | worker 日志 `分块索引未完成，逐块正文已保留。` | 核查迁移、权限、维度和块数；通用日志不附索引异常堆栈 |
 | 有块但 **embedding 全 NULL** | 嵌入失败 → 降级纯关键词 | 日志 `语义指纹生成失败，分块已按纯关键词索引。` | 查 `EMBEDDING_HOST` 可达性（被墙→`hf-mirror`）、模型是否已下载到 `cacheDir`、维度 |
 | INSERT 报 **维度不符** | 配置维度 ≠ 列 `vector(512)` | 看报错 `expected 512 dimensions` | 改 `EMBEDDING_DIMENSIONS=512` 或迁移改列（换模型常见坑） |
-| 整批被拒 `database_failed` | 结构校验不过 | 代码/数据：chunkIndex 是否 0 连续、page 是否越界、text 是否空 | 属代码 bug；页数 >200 也会触发 |
-| 超过 200 页，整份资料没有索引 | 解析阶段超限，不是仅缺第 201 页之后的块 | 解析错误码、总页数 | 分拆资料后重新上传 |
+| 整批被拒 `database_failed` | 结构校验不过 | 代码/数据：chunkIndex 是否 0 连续、blockIndex 是否越界、text 是否空 | 属代码 bug；块数 >5000 也会触发 |
+| 超过 5000 块，整份资料没有索引 | 解析阶段超限，不是仅缺第 5001 块之后的块 | 解析错误码、总块数 | 分拆资料后重新上传 |
 | 检索召回**太碎/太粗** | 块大小不合适 | — | 调 `CHUNK_MAX_CHARS` |
 | 关键词**漏召回**（正好在切口） | 重叠不足 | — | 调大 `CHUNK_OVERLAP_CHARS` |
 | 重跑后**数量对不上** | 整篇替换是「先删后插」 | `SELECT count(*), max(created_at)` | 事务失败会回滚保留旧数据；成功则 created_at 更新 |
 
-> **重点提醒**：[worker](../../src/modules/parsing/worker-task.ts) 先提交逐页正文，再按文件名尝试分类并建索引。索引没有独立状态；Embedding 失败仍可写纯关键词块，若分块事务失败则本次索引不生效。授权排查时看 worker 日志和只读计数，不把明文或密钥输出到普通日志。
+> **重点提醒**：[worker](../../src/modules/parsing/worker-task.ts) 先提交逐块正文，再按文件名尝试分类并建索引。索引没有独立状态；Embedding 失败仍可写纯关键词块，若分块事务失败则本次索引不生效。授权排查时看 worker 日志和只读计数，不把明文或密钥输出到普通日志。
 
 ## 5.2 可调参数一览
 
@@ -326,10 +327,10 @@ aad = JSON.stringify([2, documentId, jobId, pageNumber, chunkIndex])
 ## 5.3 常用排查 SQL
 
 ```sql
--- 某文档有哪些块、每页几块
-SELECT page_no, count(*), min(char_count), max(char_count)
+-- 某文档有哪些块、每块几块
+SELECT block_index, count(*), min(char_count), max(char_count)
 FROM eap.document_chunks WHERE document_id = $1
-GROUP BY page_no ORDER BY page_no;
+GROUP BY block_index ORDER BY block_index;
 
 -- 有多少块没有向量（降级了多少）
 SELECT count(*) FILTER (WHERE embedding IS NULL) AS no_vec, count(*) AS total
@@ -340,7 +341,7 @@ SELECT vector_dims(embedding), count(*) FROM eap.document_chunks
 WHERE document_id = $1 GROUP BY 1;
 
 -- 关键词路能否命中
-SELECT chunk_index, page_no
+SELECT chunk_index, block_index
 FROM eap.document_chunks
 WHERE document_id = $1 AND search_text ILIKE '%缺陷检测%';
 ```
@@ -350,8 +351,8 @@ WHERE document_id = $1 AND search_text ILIKE '%缺陷检测%';
 ## 一句话总结整条链
 
 ```
-publish 成功（逐页密文正文入 document_pages）
-  → chunkPages：按空行段落「装箱」，超长段硬切+60字重叠，产出跨页全局连续的 chunkIndex
+publish 成功（逐块密文正文入 document_blocks）
+  → chunkBlocks：按空行段落「装箱」，超长段硬切+60字重叠，产出跨块全局连续的 chunkIndex
   → embedder.embed：每块算 512 维向量（32 一批）
   → replaceChunks：加密正文 + 明文 search_text + 向量 → 事务内 ACL 复查、整篇删旧插新
   → Embedding 失败可退为纯关键词；整个索引写入失败则本次分块不生效，均不改写解析状态

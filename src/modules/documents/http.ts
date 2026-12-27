@@ -1,4 +1,11 @@
-import { DocumentError, errors, MAX_PDF_BYTES } from "./errors";
+import type { SourceType } from "../parsing/types";
+import { DocumentError, errors, MAX_UPLOAD_BYTES } from "./errors";
+
+// 每种格式各锁定一对「扩展名 + 规范 MIME」，任一不符即拒绝，避免伪装文件。
+const FORMATS: { sourceType: SourceType; ext: RegExp; mime: string }[] = [
+  { sourceType: "pdf", ext: /\.pdf$/i, mime: "application/pdf" },
+  { sourceType: "docx", ext: /\.docx$/i, mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+];
 
 export function authorize(request: Request, write: boolean) {
   const url = new URL(request.url);
@@ -13,23 +20,24 @@ export function authorize(request: Request, write: boolean) {
   }
 }
 
-export function uploadName(request: Request) {
+export function uploadName(request: Request): { name: string; sourceType: SourceType } {
   let name: string;
   try {
     name = decodeURIComponent(request.headers.get("x-file-name") ?? "").trim().normalize("NFC");
   } catch {
     throw new DocumentError("invalid_pdf");
   }
+  const format = FORMATS.find((entry) => entry.ext.test(name));
+  const declaredType = request.headers.get("content-type")?.split(";")[0].trim();
   if (!name || name.length > 200 || /[/\\\u0000-\u001f\u007f]/.test(name)
-    || !/\.pdf$/i.test(name)
-    || request.headers.get("content-type")?.split(";")[0].trim() !== "application/pdf") {
+    || !format || declaredType !== format.mime) {
     throw new DocumentError("invalid_pdf");
   }
   const declared = request.headers.get("content-length");
-  if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_PDF_BYTES)) {
+  if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_UPLOAD_BYTES)) {
     throw new DocumentError("too_large");
   }
-  return name;
+  return { name, sourceType: format.sourceType };
 }
 
 export function json(value: unknown, status = 200) {

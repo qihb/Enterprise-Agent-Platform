@@ -24,7 +24,8 @@ export interface SqlPool {
 }
 
 const fields = `d.id, d.filename, d.size_bytes AS "sizeBytes", d.storage_key AS "storageKey",
-  d.content_hash AS "contentHash", d.owner_id AS "ownerId", d.status, d.document_type AS "documentType",
+  d.content_hash AS "contentHash", d.owner_id AS "ownerId", d.status, d.source_type AS "sourceType",
+  d.document_type AS "documentType",
   d.share_scope AS "shareScope", d.department_id AS "departmentId",
   d.published_by AS "publishedBy", d.published_at::text AS "publishedAt",
   d.classification, d.external_allowed AS "externalAllowed",
@@ -79,11 +80,11 @@ export class PgDocuments implements DocumentRepository {
     const owner = actor.userKey || record.ownerId;
     return this.transaction(async (client) => {
       const { rows } = await client.query<DocumentRecord>(`INSERT INTO eap.documents AS d
-        (id, owner_id, filename, storage_key, size_bytes, content_hash)
-        VALUES ($1,$2,$3,$4,$5,$6)
+        (id, owner_id, filename, storage_key, size_bytes, content_hash, source_type)
+        VALUES ($1,$2,$3,$4,$5,$6,$7)
         ON CONFLICT (owner_id, content_hash) WHERE status = 'stored' DO NOTHING
         RETURNING ${fields}`, [
-        record.id, owner, record.filename, record.storageKey, record.sizeBytes, record.contentHash,
+        record.id, owner, record.filename, record.storageKey, record.sizeBytes, record.contentHash, record.sourceType,
       ]);
       if (!rows.length) {
         const existing = await client.query<DocumentRecord>(`SELECT ${fields} FROM eap.documents d
@@ -267,7 +268,7 @@ export class PgDocuments implements DocumentRepository {
       await client.query(`UPDATE eap.document_parse_jobs SET status='cancelled',
         execution_token=NULL,lease_until=NULL,page_count=0,progress_pages=0,total_pages=0,error_code=NULL,
         completed_at=now(),updated_at=now() WHERE document_id=$1 AND status<>'cancelled'`, [id]);
-      await client.query("DELETE FROM eap.document_pages WHERE document_id=$1", [id]);
+      await client.query("DELETE FROM eap.document_blocks WHERE document_id=$1", [id]);
       await client.query("DELETE FROM eap.document_chunks WHERE document_id=$1", [id]);
       // Serialize first deletion; retries retain the original timestamp and audit event.
       if (current.rows[0].status === "deleted") return current.rows[0];

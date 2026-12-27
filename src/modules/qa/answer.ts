@@ -1,4 +1,6 @@
 import type { DocumentView } from "../documents/types";
+import { locatorText } from "../parsing/labels";
+import type { LocatorType } from "../parsing/types";
 import { documentMetaLine } from "./policy";
 import { RESULT_LIMIT, type RetrievedChunk } from "./retrieval";
 
@@ -7,7 +9,9 @@ export const SNIPPET_MAX_CHARS = 300;
 export type AnswerCitation = {
   documentId: string;
   filename: string;
-  pageNumber: number;
+  blockIndex: number;
+  locatorType: LocatorType;
+  locatorLabel: string | null;
   chunkIndex: number;
   snippet: string;
 };
@@ -27,8 +31,8 @@ function snippet(text: string) {
 }
 
 export const citationOf = (chunk: RetrievedChunk): AnswerCitation => ({
-  documentId: chunk.documentId, filename: chunk.filename, pageNumber: chunk.pageNumber,
-  chunkIndex: chunk.chunkIndex, snippet: snippet(chunk.text),
+  documentId: chunk.documentId, filename: chunk.filename, blockIndex: chunk.blockIndex,
+  locatorType: chunk.locatorType, locatorLabel: chunk.locatorLabel, chunkIndex: chunk.chunkIndex, snippet: snippet(chunk.text),
 });
 
 // 引用列表只保留靠前的若干条，与展示上限一致。
@@ -36,9 +40,9 @@ export function citationsOf(chunks: readonly RetrievedChunk[]): AnswerCitation[]
   return chunks.slice(0, RESULT_LIMIT).map(citationOf);
 }
 
-// L0：不打散原文，按「文件名 + 页」并列命中片段。
+// L0：不打散原文，按「文件名 + 定位符（页/标题/段）」并列命中片段。
 const fragmentsText = (citations: AnswerCitation[]) =>
-  citations.map((item, index) => `[${index + 1}] ${item.filename} 第${item.pageNumber}页：${item.snippet}`).join("\n\n");
+  citations.map((item, index) => `[${index + 1}] ${item.filename} ${locatorText(item)}：${item.snippet}`).join("\n\n");
 
 // 降级（模型不可用 / 超时）：不带整篇正文，只回「资料清单 + 命中片段」，绝不静默回「未找到」。
 export function degradeText(documents: readonly DocumentView[], citations: AnswerCitation[]): string {

@@ -17,7 +17,7 @@ describe("解析成功后建立分块索引", () => {
     const target = sink();
     const used = vi.fn(async (texts: string[]) => texts.map(() => Array(512).fill(0.2)));
     await indexDocument(target as never, await crypto(), embedder(used) as never,
-      { documentId: "d", jobId: "j", pages: [{ pageNumber: 1, text: "第一段\n\n第二段" }] });
+      { documentId: "d", jobId: "j", blocks: [{ blockIndex: 1, text: "第一段\n\n第二段" }] });
     expect(target.batches).toHaveLength(1);
     expect(target.batches[0].chunks.map((chunk) => chunk.text)).toEqual(["第一段\n第二段"]);
     expect(target.batches[0].chunks[0].embedding).toHaveLength(512);
@@ -29,7 +29,7 @@ describe("解析成功后建立分块索引", () => {
     const target = sink();
     await indexDocument(target as never, await crypto(),
       embedder(async () => { throw new Error("no model"); }) as never,
-      { documentId: "d", jobId: "j", pages: [{ pageNumber: 1, text: "仅关键词" }] });
+      { documentId: "d", jobId: "j", blocks: [{ blockIndex: 1, text: "仅关键词" }] });
     expect(target.batches[0].chunks[0]).toMatchObject({ text: "仅关键词", embedding: null });
     expect(target.batches[0]).toMatchObject({ embeddingModel: null, embeddingVersion: null });
   });
@@ -39,7 +39,7 @@ describe("解析成功后建立分块索引", () => {
     const target = sink();
     const used = vi.fn(async () => []);
     await indexDocument(target as never, await crypto(), embedder(used) as never,
-      { documentId: "d", jobId: "j", pages: [{ pageNumber: 1, text: "   " }] });
+      { documentId: "d", jobId: "j", blocks: [{ blockIndex: 1, text: "   " }] });
     expect(target.batches[0].chunks).toEqual([]);
     expect(used).not.toHaveBeenCalled();
   });
@@ -49,7 +49,7 @@ describe("解析成功后建立分块索引", () => {
     const target = sink();
     const used = vi.fn(async (texts: string[]) => texts.map(() => Array(512).fill(0.1)));
     await indexDocument(target as never, await crypto(), embedder(used) as never,
-      { documentId: "d", jobId: "j", pages: [{ pageNumber: 1, text: "字".repeat(20000) }] });
+      { documentId: "d", jobId: "j", blocks: [{ blockIndex: 1, text: "字".repeat(20000) }] });
     expect(target.batches[0].chunks.length).toBeGreaterThan(EMBEDDING_BATCH);
     expect(used.mock.calls.length).toBeGreaterThan(1);
     expect(used.mock.calls.every(([texts]) => texts.length <= EMBEDDING_BATCH)).toBe(true);

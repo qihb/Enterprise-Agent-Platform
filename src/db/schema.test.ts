@@ -23,7 +23,7 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!existing.rows[0].schema) {
       await client.query(await readFile(new URL("./migrations/001_documents.sql", import.meta.url), "utf8"));
     }
-    const parsing = await client.query<{ table: string | null }>("SELECT to_regclass('eap.document_pages')::text AS table");
+    const parsing = await client.query<{ table: string | null }>("SELECT to_regclass('eap.document_parse_jobs')::text AS table");
     if (!parsing.rows[0].table) {
       await client.query(await readFile(new URL("./migrations/002_document_parsing.sql", import.meta.url), "utf8"));
     }
@@ -69,6 +69,10 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!sessions.rows[0].table) {
       await client.query(await readFile(new URL("./migrations/014_chat_sessions_and_summaries.sql", import.meta.url), "utf8"));
     }
+    const blocks = await client.query<{ table: string | null }>("SELECT to_regclass('eap.document_blocks')::text AS table");
+    if (!blocks.rows[0].table) {
+      await client.query(await readFile(new URL("./migrations/015_document_blocks.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -86,7 +90,7 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     );
     expect(rows.map((row) => row.tablename)).toEqual([
       "audit_events", "auth_sessions", "chat_messages", "chat_sessions", "chat_summaries",
-      "document_acl", "document_chunks", "document_pages", "document_parse_jobs", "documents",
+      "document_acl", "document_blocks", "document_chunks", "document_parse_jobs", "documents",
       "upload_permissions", "user_platform_roles",
     ]);
   });
@@ -168,7 +172,7 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
       `SELECT column_name, data_type, udt_name FROM information_schema.columns
         WHERE table_schema = 'eap' AND table_name = 'document_chunks' ORDER BY ordinal_position`);
     expect(rows.map((row) => row.column_name)).toEqual([
-      "document_id", "job_id", "page_no", "chunk_index", "text_cipher", "search_text", "char_count",
+      "document_id", "job_id", "block_index", "chunk_index", "text_cipher", "search_text", "char_count",
       "embedding", "embedding_model", "embedding_version", "created_at",
     ]);
     expect(rows.find((row) => row.column_name === "embedding")).toMatchObject({ udt_name: "vector" });
@@ -185,7 +189,7 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     const jobId = randomUUID();
     await client.query("INSERT INTO eap.document_parse_jobs (id,document_id,parser_version) VALUES ($1,$2,'test')", [jobId, id]);
     const insert = `INSERT INTO eap.document_chunks
-      (document_id,job_id,page_no,chunk_index,text_cipher,search_text,char_count)
+      (document_id,job_id,block_index,chunk_index,text_cipher,search_text,char_count)
       VALUES ($1,$2,$3,$4,$5,$6,$7)`;
     await client.query(insert, [id, jobId, 1, 0, Buffer.alloc(30), "hello world", 11]);
     await client.query("SAVEPOINT duplicate");
@@ -201,13 +205,13 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     await client.query("ROLLBACK TO SAVEPOINT mismatch");
   });
   it.each([
-    ["page_no", 0], ["page_no", 201], ["chunk_index", -1],
+    ["block_index", 0], ["block_index", 5001], ["chunk_index", -1],
     ["search_text", ""], ["char_count", 0],
   ])("拒绝非法分块 %s 字段：%s", async (field, value) => {
     const jobId = randomUUID();
     await client.query("INSERT INTO eap.document_parse_jobs (id,document_id,parser_version) VALUES ($1,$2,'test')", [jobId, id]);
     await client.query(`INSERT INTO eap.document_chunks
-      (document_id,job_id,page_no,chunk_index,text_cipher,search_text,char_count)
+      (document_id,job_id,block_index,chunk_index,text_cipher,search_text,char_count)
       VALUES ($1,$2,1,0,$3,'hello',5)`, [id, jobId, Buffer.alloc(30)]);
     await expect(client.query(`UPDATE eap.document_chunks SET ${field} = $1 WHERE document_id = $2`, [value, id]))
       .rejects.toMatchObject({ code: "23514" });
@@ -216,7 +220,7 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     const jobId = randomUUID();
     await client.query("INSERT INTO eap.document_parse_jobs (id,document_id,parser_version) VALUES ($1,$2,'test')", [jobId, id]);
     const insert = `INSERT INTO eap.document_chunks
-      (document_id,job_id,page_no,chunk_index,text_cipher,search_text,char_count) VALUES ($1,$2,1,$3,$4,'hello',5)`;
+      (document_id,job_id,block_index,chunk_index,text_cipher,search_text,char_count) VALUES ($1,$2,1,$3,$4,'hello',5)`;
     await client.query("SAVEPOINT short");
     await expect(client.query(insert, [id, jobId, 0, Buffer.alloc(2)])).rejects.toMatchObject({ code: "23514" });
     await client.query("ROLLBACK TO SAVEPOINT short");

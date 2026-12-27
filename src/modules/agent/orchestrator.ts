@@ -31,7 +31,7 @@ export type OrchestratorDeps = {
   listDocuments: () => Promise<DocumentView[]>;
   retrieve: (question: string) => Promise<RetrievedChunk[]>;
   search: (input: { query: string; filename?: string }) => Promise<RetrievedChunk[]>;
-  read: (input: { documentId: string; pageNumber: number }) => Promise<string | null>;
+  read: (input: { documentId: string; blockIndex: number }) => Promise<string | null>;
   llm: LlmProvider | null;
 };
 

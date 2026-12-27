@@ -24,10 +24,10 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     authorize(request, true);
-    const name = uploadName(request);
+    const { name, sourceType } = uploadName(request);
     const actor = await requireActor(request);
     const service = await documentService(actor);
-    const result = await service.upload(name, request.body);
+    const result = await service.upload(name, sourceType, request.body);
     return json(result, result.duplicate ? 200 : 201);
   } catch (error) {
     return failure(error);

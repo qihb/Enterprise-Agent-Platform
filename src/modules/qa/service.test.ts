@@ -8,16 +8,16 @@ const modulePath = "./service";
 const crypto = new ChunkCrypto("a".repeat(64));
 const jobId = randomUUID();
 const documentId = randomUUID();
-const hit = (chunkIndex: number, pageNumber: number, text: string) => ({
-  documentId, jobId, pageNumber, chunkIndex, filename: "手册.pdf",
-  textCipher: crypto.encrypt(text, { documentId, jobId, pageNumber, chunkIndex }),
+const hit = (chunkIndex: number, blockIndex: number, text: string) => ({
+  documentId, jobId, blockIndex, locatorType: "page" as const, locatorLabel: null, chunkIndex, filename: "手册.pdf",
+  textCipher: crypto.encrypt(text, { documentId, jobId, blockIndex, chunkIndex }),
 });
 const embedder = (embed = vi.fn(async () => [[0.1, 0.2]])) => ({ model: "m", version: "v", dimensions: 2, embed });
 // 大模型现在返回 CompletionResult；这里给一个最小可用桩，便于断言调用次数与收到的消息。
 const llm = (content: string) => ({ model: "m", complete: vi.fn(async () => ({ content, toolCalls: [], usage: null })) });
 const view = (filename: string): DocumentView => ({
   id: randomUUID(), filename, sizeBytes: 100, createdAt: "2026-12-13T00:00:00.000Z",
-  status: "stored", cleanupPending: false, documentType: null,
+  status: "stored", cleanupPending: false, documentType: null, sourceType: "pdf",
   parseStatus: "succeeded", parseProgress: 2, parseTotal: 2, parseError: null,
 });
 // 默认没有可见资料；需要验证清单能力时再显式注入。
@@ -28,7 +28,7 @@ function sink(overrides: Partial<QaSink> = {}) {
     keywordHits: vi.fn(async () => [{ ...hit(0, 1, "苹果香蕉"), similarity: 0.9 }]),
     vectorHits: vi.fn(async () => [{ ...hit(0, 1, "苹果香蕉"), distance: 0.1 }]),
     canRead: vi.fn(async () => true),
-    pageHits: vi.fn(async () => []),
+    blockHits: vi.fn(async () => []),
     recordQuery: vi.fn(async () => undefined),
   };
   return Object.assign(base, overrides);
@@ -40,7 +40,7 @@ describe("问答服务（统一入口）", () => {
     const store = sink();
     const result = await new QaService(store, crypto, embedder(), null, noDocuments).ask({ question: "苹果" });
     expect(result).toMatchObject({ level: "l0", found: true, source: "agent.ask" });
-    expect(result.citations[0]).toMatchObject({ filename: "手册.pdf", pageNumber: 1 });
+    expect(result.citations[0]).toMatchObject({ filename: "手册.pdf", blockIndex: 1 });
     expect(store.recordQuery).toHaveBeenCalledWith(null, "agent.ask", { modelCalls: 0, toolCalls: 0, citations: 1 });
   });
 
@@ -197,8 +197,8 @@ describe("问答服务（统一入口）", () => {
     const approvedId = randomUUID();
     const blockedId = randomUUID();
     const hitOf = (id: string, filename: string, text: string) => ({
-      documentId: id, jobId, pageNumber: 1, chunkIndex: 0, filename,
-      textCipher: crypto.encrypt(text, { documentId: id, jobId, pageNumber: 1, chunkIndex: 0 }),
+      documentId: id, jobId, blockIndex: 1, locatorType: "page" as const, locatorLabel: null, chunkIndex: 0, filename,
+      textCipher: crypto.encrypt(text, { documentId: id, jobId, blockIndex: 1, chunkIndex: 0 }),
     });
     const recordExternalBlocked = vi.fn(async () => undefined);
     const store = sink({

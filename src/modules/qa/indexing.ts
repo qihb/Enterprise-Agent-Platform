@@ -1,6 +1,6 @@
 import type { EmbeddingProvider } from "../../adapters/embedding/types";
 import type { ChunkBatch, PgQa } from "../../db/qa-repository";
-import { chunkPages, type PageText } from "./chunking";
+import { chunkBlocks, type BlockText } from "./chunking";
 import type { ChunkCrypto } from "./crypto";
 
 // 单次送入模型的文本数；大文档分小批，避免一次性占满内存。
@@ -11,9 +11,9 @@ export type ChunkSink = { replaceChunks: PgQa["replaceChunks"] };
 // 解析成功后为整篇资料建立可检索分块。嵌入失败降级为纯关键词，正文分块仍落库。
 export async function indexDocument(
   sink: ChunkSink, crypto: ChunkCrypto, embedder: EmbeddingProvider,
-  input: { documentId: string; jobId: string; pages: PageText[] },
+  input: { documentId: string; jobId: string; blocks: BlockText[] },
 ) {
-  const chunks = chunkPages(input.pages);
+  const chunks = chunkBlocks(input.blocks);
   const embeddings: (number[] | null)[] = chunks.map(() => null);
   let model: string | null = null;
   let version: string | null = null;

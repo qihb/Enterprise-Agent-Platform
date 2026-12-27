@@ -18,7 +18,7 @@ export const QUESTION_MAX_CHARS = 200;
 // 检索、页级读取与写入审计都是可替换的接缝，便于单测注入假实现。
 export type QaSink = RecallSink & {
   canRead(documentId: string): Promise<boolean>;
-  pageHits(input: { documentId: string; pageNumber: number }): Promise<ChunkHit[]>;
+  blockHits(input: { documentId: string; blockIndex: number }): Promise<ChunkHit[]>;
   recordQuery(documentId: string | null, capability: string, metrics: QueryStats | null): Promise<unknown>;
   recordExternalBlocked?(documentId: string | null, reason: string): Promise<unknown>;
 };
@@ -131,14 +131,14 @@ export class QaService {
           const chunks = await retrieveScoped(retrievalQuery, target?.id ?? scope);
           return chunks.filter((chunk) => !restrictedDocumentIds.has(chunk.documentId));
         },
-        // 读某一页：未获准外发的资料一律拒绝按页取正文，避免其正文经工具通道外发。
-        read: async ({ documentId: id, pageNumber }) => {
+        // 读某一块：未获准外发的资料一律拒绝按块取正文，避免其正文经工具通道外发。
+        read: async ({ documentId: id, blockIndex }) => {
           if (restrictedDocumentIds.has(id)) return null;
-          const hits = await this.sink.pageHits({ documentId: id, pageNumber });
+          const hits = await this.sink.blockHits({ documentId: id, blockIndex });
           const texts = hits.flatMap((hit) => {
             try {
               return [this.crypto.decrypt(hit.textCipher, {
-                documentId: hit.documentId, jobId: hit.jobId, pageNumber: hit.pageNumber, chunkIndex: hit.chunkIndex,
+                documentId: hit.documentId, jobId: hit.jobId, blockIndex: hit.blockIndex, chunkIndex: hit.chunkIndex,
               })];
             } catch { return []; }
           });

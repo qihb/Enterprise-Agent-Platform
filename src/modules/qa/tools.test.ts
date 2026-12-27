@@ -7,7 +7,7 @@ import type { Tool } from "./tools";
 const modulePath = "./tools";
 const view = (filename: string, extra: Partial<DocumentView> = {}): DocumentView => ({
   id: randomUUID(), filename, sizeBytes: 100, createdAt: "2026-12-13T00:00:00.000Z",
-  status: "stored", cleanupPending: false, documentType: null,
+  status: "stored", cleanupPending: false, documentType: null, sourceType: "pdf",
   parseStatus: "succeeded", parseProgress: 2, parseTotal: 2, parseError: null, ...extra,
 });
 
@@ -15,7 +15,7 @@ function deps(documents: DocumentView[]) {
   const read = vi.fn(async () => "本页正文");
   const search = vi.fn(async () => [{
     documentId: documents[0]?.id ?? "d1", filename: documents[0]?.filename ?? "手册.pdf",
-    pageNumber: 3, chunkIndex: 0, score: 0.02, text: "报销上限 5000 元",
+    blockIndex: 3, locatorType: "page" as const, locatorLabel: null, chunkIndex: 0, score: 0.02, text: "报销上限 5000 元",
   }]);
   return { listDocuments: async () => documents, search, read };
 }
@@ -44,15 +44,15 @@ describe("取数工具", () => {
     const search = tools.find((tool) => tool.name === "documents_search")!;
     const text = await search.run({ query: "报销", filename: "手册.pdf" });
     expect(spies.search).toHaveBeenCalledWith({ query: "报销", filename: "手册.pdf" });
-    expect(text).toContain("手册.pdf 第3页");
+    expect(text).toContain("手册.pdf 第 3 页");
     expect(text).toContain("报销上限 5000 元");
   });
 
-  it("documents_read 用文件名定位后读该页，缺参不调用数据层", async () => {
+  it("documents_read 用文件名定位后读该块，缺参不调用数据层", async () => {
     const { tools, spies } = await toolsFor([view("手册.pdf")]);
     const read = tools.find((tool) => tool.name === "documents_read")!;
-    const ok = await read.run({ filename: "手册.pdf", pageNumber: 3 });
-    expect(spies.read).toHaveBeenCalledWith(expect.objectContaining({ pageNumber: 3 }));
+    const ok = await read.run({ filename: "手册.pdf", blockIndex: 3 });
+    expect(spies.read).toHaveBeenCalledWith(expect.objectContaining({ blockIndex: 3 }));
     expect(ok).toContain("手册.pdf 第3页");
     spies.read.mockClear();
     expect(await read.run({ filename: "手册.pdf" })).toContain("参数");

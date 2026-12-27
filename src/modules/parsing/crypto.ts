@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { DocumentError } from "../documents/errors";
 
-export type PageContext = { documentId: string; jobId: string; pageNumber: number };
+// AAD 口径保持不变：PDF 块序号与页号同值，沿用原第 4 位数值，存量密文继续可解密。
+export type PageContext = { documentId: string; jobId: string; blockIndex: number };
 
 export class PageCrypto {
   private readonly key: Buffer;
@@ -11,7 +12,7 @@ export class PageCrypto {
       Buffer.from("eap-page-v1"), Buffer.from("document-page-text"), 32));
   }
   private aad(context: PageContext) {
-    return Buffer.from(JSON.stringify([1, context.documentId, context.jobId, context.pageNumber]));
+    return Buffer.from(JSON.stringify([1, context.documentId, context.jobId, context.blockIndex]));
   }
   encrypt(text: string, context: PageContext) {
     const iv = randomBytes(12);

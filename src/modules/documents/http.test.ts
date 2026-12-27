@@ -13,7 +13,7 @@ describe("上传接口输入与安全边界", () => {
   it("接受同源回环请求与中文文件名", async () => {
     const { authorize, uploadName } = await import(modulePath);
     expect(() => authorize(request(), true)).not.toThrow();
-    expect(uploadName(request())).toBe("资料.pdf");
+    expect(uploadName(request())).toEqual({ name: "资料.pdf", sourceType: "pdf" });
   });
 
   it("框架内部地址为 localhost 时仍按受限 Host 校验浏览器来源", async () => {

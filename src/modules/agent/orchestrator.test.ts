@@ -7,11 +7,11 @@ import type { RetrievedChunk } from "../qa/retrieval";
 const modulePath = "./orchestrator";
 const view = (filename: string, extra: Partial<DocumentView> = {}): DocumentView => ({
   id: randomUUID(), filename, sizeBytes: 100, createdAt: "2026-12-13T00:00:00.000Z",
-  status: "stored", cleanupPending: false, documentType: null,
+  status: "stored", cleanupPending: false, documentType: null, sourceType: "pdf",
   parseStatus: "succeeded", parseProgress: 2, parseTotal: 2, parseError: null, ...extra,
 });
 const chunk = (documentId: string, filename: string): RetrievedChunk => ({
-  documentId, filename, pageNumber: 2, chunkIndex: 0, score: 0.01, text: "苹果",
+  documentId, filename, blockIndex: 2, locatorType: "page", locatorLabel: null, chunkIndex: 0, score: 0.01, text: "苹果",
 });
 const reply = (content: string, toolCalls: ToolCall[] = [], usage: CompletionResult["usage"] = null): CompletionResult =>
   ({ content, toolCalls, usage });
