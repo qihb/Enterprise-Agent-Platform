@@ -157,8 +157,17 @@ export class QaService {
     return externalBlocked ? { ...result, externalBlocked: true } : result;
   }
 
-  // 接口层触发的会话滚动摘要：轻任务模型与降级口径都由服务层持有，调用方只给历史。
-  async rollingSummary(input: { history: readonly Turn[]; signal?: AbortSignal }): Promise<string | null> {
-    return summarizeTurns({ history: input.history, llm: this.options.fastLlm ?? null, signal: input.signal });
+  // 接口层触发的会话滚动摘要：轻任务模型与降级口径都由服务层持有，调用方给历史与上一条摘要。
+  async rollingSummary(input: {
+    history: readonly Turn[];
+    previousSummary?: string | null;
+    signal?: AbortSignal;
+  }): Promise<string | null> {
+    return summarizeTurns({
+      history: input.history,
+      previousSummary: input.previousSummary ?? null,
+      llm: this.options.fastLlm ?? null,
+      signal: input.signal,
+    });
   }
 }

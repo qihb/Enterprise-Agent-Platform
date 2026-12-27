@@ -91,6 +91,18 @@ describe("问答服务（统一入口）", () => {
     expect(messages.some((message) => message.content === "上一话题的回答")).toBe(false);
   });
 
+  it("未配置辅助模型时，追问仍保留历史上下文，不被清空", async () => {
+    const { QaService } = await import(modulePath);
+    const store = sink();
+    const model = llm("第二份是谢莺-前端工程师-4年.pdf。");
+    await new QaService(store, crypto, embedder(), model, noDocuments).ask({
+      question: "那第二份呢",
+      history: [{ role: "user", content: "我有哪些资料" }, { role: "assistant", content: "共 4 份资料" }],
+    });
+    const [messages] = (model.complete as ReturnType<typeof vi.fn>).mock.calls[0] as [{ role: string; content: string }[]];
+    expect(messages.some((message) => message.content === "共 4 份资料")).toBe(true);
+  });
+
   it("单文档问答先确认可见性，不可见即按不存在处理且不检索", async () => {
     const { QaService } = await import(modulePath);
     const store = sink({ canRead: vi.fn(async () => false) });

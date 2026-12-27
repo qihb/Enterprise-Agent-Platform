@@ -6,19 +6,27 @@ import { DocumentError } from "../../../modules/documents/errors";
 import { authorize, failure, json } from "../../../modules/documents/http";
 import { HISTORY_MAX_TURNS, questionFrom, streamAnswer, turnsFromMessages, wantsStream } from "../../../modules/qa/http";
 import type { QaService } from "../../../modules/qa/service";
-import { SUMMARIZE_THRESHOLD } from "../../../modules/qa/summary";
+import { compressiblePending, SUMMARIZE_THRESHOLD } from "../../../modules/qa/summary";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// 会话滚动摘要：摘要点之后未压缩消息超过阈值时，后台压缩为下一条摘要并加密追加落库。
+// 会话滚动摘要：只压较早的对话、末尾最近若干条留给历史窗口，并把上一条摘要一起合并，加密追加落库。
 async function rollSummary(chat: PgChat, service: QaService, sessionId: string) {
   const pending = await chat.uncompressedMessages(sessionId);
-  if (pending.length <= SUMMARIZE_THRESHOLD) return;
-  const summary = await service.rollingSummary({ history: turnsFromMessages(pending, pending.length) });
+  const compressible = compressiblePending(pending);
+  if (compressible.length <= SUMMARIZE_THRESHOLD) return;
+  const previous = await chat.latestSummary(sessionId);
+  const summary = await service.rollingSummary({
+    history: turnsFromMessages(compressible, compressible.length),
+    previousSummary: previous?.summary ?? null,
+  });
   if (!summary) return;
   await chat.appendSummary({
-    sessionId, throughMessageId: pending[pending.length - 1]!.id, messageCount: pending.length, summary,
+    sessionId,
+    throughMessageId: compressible[compressible.length - 1]!.id,
+    messageCount: (previous?.messageCount ?? 0) + compressible.length,
+    summary,
   });
 }
 

@@ -36,15 +36,17 @@ function parseRewrite(text: string): RewriteResult | null {
   }
 }
 
-// 没有历史（首次提问）或没有辅助模型时，直接沿用原问题，视为新话题，轻装上阵。
+// 首次提问（无历史）：沿用原问题，视为新话题，轻装上阵。
+// 有历史却没有辅助模型、改写失败或超时：沿用原问题，但保留历史上下文，不因一次抖动丢掉整段对话。
 export async function rewriteQuestion(input: {
   question: string;
   history: readonly Turn[];
   llm: LlmProvider | null;
   signal?: AbortSignal;
 }): Promise<RewriteResult> {
-  const fallback: RewriteResult = { query: input.question, newTopic: true };
-  if (!input.llm || input.history.length === 0) return fallback;
+  if (input.history.length === 0) return { query: input.question, newTopic: true };
+  const keepHistory: RewriteResult = { query: input.question, newTopic: false };
+  if (!input.llm) return keepHistory;
   try {
     const reply = await input.llm.complete(
       [
@@ -53,9 +55,9 @@ export async function rewriteQuestion(input: {
       ],
       { maxTokens: REWRITE_MAX_TOKENS, signal: input.signal },
     );
-    return parseRewrite(reply.content) ?? fallback;
+    return parseRewrite(reply.content) ?? keepHistory;
   } catch {
-    // 改写失败或超时绝不阻断问答，回退原问题。
-    return fallback;
+    // 改写失败或超时绝不阻断问答，回退原问题并保留历史。
+    return keepHistory;
   }
 }
