@@ -38,6 +38,7 @@ type ServiceRecord = {
   registeredBy: string;
   createdAt: string;
   updatedAt: string;
+  credentialHint: string | null;
   operations: OperationRecord[];
 };
 
@@ -171,11 +172,12 @@ export function McpServicesView() {
   const [busy, setBusy] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [registering, setRegistering] = useState(false);
-  const [form, setForm] = useState({ name: "", endpoint: "" });
+  const [form, setForm] = useState({ name: "", endpoint: "", credentialScheme: "none", credentialToken: "" });
   const [drafts, setDrafts] = useState<OperationDraft[]>([emptyDraft()]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [editDrafts, setEditDrafts] = useState<OperationDraft[]>([]);
+  const [credToken, setCredToken] = useState("");
   const [grantDraft, setGrantDraft] = useState({ subjectType: "department", subjectId: "" });
 
   const apply = useCallback((ok: boolean, data: ServicesResponse) => {
@@ -235,16 +237,38 @@ export function McpServicesView() {
     if (busy) return;
     setBusy("register");
     try {
+      // 凭证随登记一起提交：只传「无」或「Bearer 明文令牌」，服务端加密落库、只回显提示。
+      const credential = form.credentialScheme === "bearer"
+        ? { scheme: "bearer" as const, token: form.credentialToken.trim() }
+        : { scheme: "none" as const };
       const ok = await request("/api/admin/mcp-services", "POST", {
         name: form.name.trim(),
         endpoint: form.endpoint.trim(),
         operations: drafts.map(toPayload),
+        credential,
       });
       if (ok) {
         toast.success("已登记业务服务（默认停用，请显式启用）。");
-        setForm({ name: "", endpoint: "" });
+        setForm({ name: "", endpoint: "", credentialScheme: "none", credentialToken: "" });
         setDrafts([emptyDraft()]);
         setRegistering(false);
+      }
+    } catch {
+      toast.error("请求中断，请重试。");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // 更新 / 清除服务访问凭证：只传方案与明文令牌，服务端加密后只回显提示，页面不留明文。
+  async function saveCredential(service: ServiceRecord, credential: { scheme: "none" } | { scheme: "bearer"; token: string }) {
+    if (busy) return;
+    setBusy(service.id);
+    try {
+      const ok = await request(`/api/admin/mcp-services/${encodeURIComponent(service.id)}`, "PATCH", { credential });
+      if (ok) {
+        toast.success(credential.scheme === "none" ? "已清除访问凭证。" : "已更新访问凭证。");
+        setCredToken("");
       }
     } catch {
       toast.error("请求中断，请重试。");
@@ -368,6 +392,28 @@ export function McpServicesView() {
                   onChange={(value) => setForm((prev) => ({ ...prev, name: value }))} placeholder="模拟 OA 报销服务" />
                 <LabeledInput label="服务地址（http/https，MCP 只读端点）" value={form.endpoint}
                   onChange={(value) => setForm((prev) => ({ ...prev, endpoint: value }))} placeholder="http://127.0.0.1:3000/api/mock-oa" />
+                <label className="flex flex-col gap-1 text-[12px] text-ink-muted">
+                  访问凭证
+                  <Select items={[{ value: "none", label: "无（仅平台自签身份头）" }, { value: "bearer", label: "Bearer 令牌" }]}
+                    value={form.credentialScheme}
+                    onValueChange={(value) => setForm((prev) => ({ ...prev, credentialScheme: value as string }))}>
+                    <SelectTrigger size="sm" aria-label="访问凭证类型">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">无（仅平台自签身份头）</SelectItem>
+                      <SelectItem value="bearer">Bearer 令牌</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </label>
+                {form.credentialScheme === "bearer" ? (
+                  <label className="flex flex-col gap-1 text-[12px] text-ink-muted">
+                    令牌（加密保存，保存后只回显末 4 位）
+                    <Input type="password" autoComplete="off" value={form.credentialToken}
+                      onChange={(event) => setForm((prev) => ({ ...prev, credentialToken: event.target.value }))}
+                      placeholder="粘贴 Apifox 访问令牌" />
+                  </label>
+                ) : null}
               </div>
               <OperationEditor drafts={drafts} onChange={setDrafts} />
               <div className="flex items-center gap-3">
@@ -465,6 +511,34 @@ export function McpServicesView() {
                                     {service.operations.length === 0 ? <li className="text-xs text-ink-muted">尚无契约操作。</li> : null}
                                   </ul>
                                 )}
+                              </section>
+
+                              <section className="flex flex-col gap-2">
+                                <h3 className="text-[13px] font-semibold">访问凭证</h3>
+                                <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                                  <Badge variant={service.credentialHint ? "secondary" : "outline"}
+                                    className={cn(service.credentialHint && "bg-success-soft text-success")}>
+                                    {service.credentialHint ? "已配置" : "未配置"}
+                                  </Badge>
+                                  <span className="font-mono text-xs text-ink-muted">
+                                    {service.credentialHint ?? "取数时仅带平台自签身份头；Apifox 等服务需配置 Bearer 令牌。"}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Input type="password" autoComplete="off" className="max-w-[360px]" value={credToken}
+                                    placeholder="粘贴新的 Bearer 令牌（加密保存，不回显明文）"
+                                    onChange={(event) => setCredToken(event.target.value)} />
+                                  <Button size="sm" disabled={busy !== null || !credToken.trim()}
+                                    onClick={() => void saveCredential(service, { scheme: "bearer", token: credToken.trim() })}>
+                                    更新令牌
+                                  </Button>
+                                  {service.credentialHint ? (
+                                    <Button variant="outline" size="sm" disabled={busy !== null}
+                                      onClick={() => void saveCredential(service, { scheme: "none" })}>
+                                      清除凭证
+                                    </Button>
+                                  ) : null}
+                                </div>
                               </section>
 
                               <section className="flex flex-col gap-2">

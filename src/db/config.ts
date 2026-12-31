@@ -37,8 +37,10 @@ export type AuthConfig = {
 
 // 业务系统只读接入（登记式 MCP 注册表）。
 // identitySigningKey 为空视为该能力整体关闭：不登记、不可用、不取数。
+// credentialKey 为服务访问凭证（如 Bearer 令牌）的独立加密主密钥；留空表示不接受凭证（无凭证服务不受影响）。
 export type McpConfig = {
   identitySigningKey: string;
+  credentialKey: string;
   connectTimeoutMs: number;
 };
 
@@ -124,15 +126,22 @@ export function authConfig(env: Record<string, string | undefined> = process.env
   };
 }
 
-// 身份凭证签名密钥与传输连接超时：密钥留空即整体关闭该能力；一旦给出必须是 64 位十六进制。
+// 身份凭证签名密钥、访问凭证加密密钥与传输连接超时：密钥留空即对应能力关闭；一旦给出必须是 64 位十六进制。
 export function mcpConfig(env: Record<string, string | undefined> = process.env): McpConfig {
   const raw = env.MCP_IDENTITY_SIGNING_KEY?.trim() ?? "";
   if (raw && !/^[a-f0-9]{64}$/i.test(raw)) throw new DocumentError("not_configured");
+  // 访问凭证加密密钥：独立于文档加密与身份签名，避免混用；留空表示不接受凭证。
+  const credentialRaw = env.MCP_CREDENTIAL_KEY?.trim() ?? "";
+  if (credentialRaw && !/^[a-f0-9]{64}$/i.test(credentialRaw)) throw new DocumentError("not_configured");
   const connectTimeoutMs = Number(env.MCP_CONNECT_TIMEOUT_MS?.trim() || "10000");
   if (!Number.isInteger(connectTimeoutMs) || connectTimeoutMs < 500 || connectTimeoutMs > 60000) {
     throw new DocumentError("not_configured");
   }
-  return { identitySigningKey: raw.toLowerCase(), connectTimeoutMs };
+  return {
+    identitySigningKey: raw.toLowerCase(),
+    credentialKey: credentialRaw.toLowerCase(),
+    connectTimeoutMs,
+  };
 }
 
 export function readConfig(env: Record<string, string | undefined> = process.env) {

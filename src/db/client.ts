@@ -119,12 +119,14 @@ export async function chatRepository(actor?: ActorContext) {
   return new PgChat(pool, actor?.userKey ?? LEGACY_LOCAL_ACTOR.userKey, config.encryptionKey);
 }
 
-// 业务服务注册表与只读取数：身份凭证签名密钥缺省时该能力整体关闭（可用服务为空、不取数）。
+// 业务服务注册表与只读取数：身份凭证签名密钥缺省时该能力整体关闭（可用服务为空、不取数）；
+// 访问凭证加密密钥缺省时不接受凭证（无凭证的服务不受影响）。
 export async function businessService() {
   const { config, pool } = await ensurePool();
   return new BusinessService(
     new PgBusiness(pool),
     new SdkMcpCaller({ connectTimeoutMs: config.mcp.connectTimeoutMs }),
     config.mcp.identitySigningKey,
+    config.mcp.credentialKey,
   );
 }

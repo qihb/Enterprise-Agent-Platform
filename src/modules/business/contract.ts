@@ -1,4 +1,5 @@
 import { DocumentError } from "../documents/errors";
+import { CREDENTIAL_MAX } from "./credentials";
 import type { BusinessOperationInput, UsableOperation } from "./types";
 
 // 契约校验与字段裁剪：全部为纯函数，便于单测；不引入任何 I/O。
@@ -49,6 +50,22 @@ export function normalizeEndpoint(value: unknown): string {
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new DocumentError("invalid_request");
   if (METADATA_HOSTS.has(url.hostname)) throw new DocumentError("invalid_request");
   return endpoint;
+}
+
+// 访问凭证归一化：none → null（无 / 清除）；bearer → 去除首尾空白后的令牌。
+// 令牌不接受控制字符（含换行，防请求头注入），长度 1–2000。由调用方决定是否调用（缺省 ≠ none）。
+export function normalizeCredential(value: unknown): { token: string } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new DocumentError("invalid_request");
+  const scheme = (value as { scheme?: unknown }).scheme;
+  if (scheme === "none") return null;
+  if (scheme !== "bearer") throw new DocumentError("invalid_request");
+  const raw = (value as { token?: unknown }).token;
+  if (typeof raw !== "string") throw new DocumentError("invalid_request");
+  const token = raw.trim();
+  if (!token || token.length > CREDENTIAL_MAX || /[\u0000-\u001f\u007f]/.test(token)) {
+    throw new DocumentError("invalid_request");
+  }
+  return { token };
 }
 
 function normalizeFieldList(value: unknown): string[] {

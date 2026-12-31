@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ActorContext } from "../auth/types";
 import type { McpCallInput, McpCaller, McpCallOutcome } from "../../adapters/mcp/client";
-import type { BusinessRepository, GrantSubject, OperationWrite } from "./repository";
+import type { BusinessRepository, GrantSubject, OperationWrite, StoredCredential } from "./repository";
 import { BusinessService, businessTooling } from "./service";
+import { CredentialCrypto } from "./credentials";
 import { IDENTITY_HEADER, verifyIdentityCredential } from "./identity";
 import {
   NO_VISIBLE_RECORD_TEXT,
@@ -59,6 +60,7 @@ const serviceRecord = (over: Partial<BusinessServiceRecord> = {}): BusinessServi
   registeredBy: admin.userKey,
   createdAt: "2026-12-31T00:00:00.000Z",
   updatedAt: "2026-12-31T00:00:00.000Z",
+  credentialHint: null,
   operations: [{
     id: "op-1",
     serviceId: "svc-1",
@@ -76,23 +78,25 @@ const serviceRecord = (over: Partial<BusinessServiceRecord> = {}): BusinessServi
 
 class FakeRepo implements BusinessRepository {
   audits: { event: string; actorId: string; metrics: Record<string, unknown> | null }[] = [];
-  created: { name: string; endpoint: string; registeredBy: string; operations: OperationWrite[] } | null = null;
-  updated: { id: string; status: ServiceStatus } | null = null;
+  created: { name: string; endpoint: string; registeredBy: string; operations: OperationWrite[]; credential: StoredCredential | null } | null = null;
+  updated: { id: string; status: ServiceStatus; credential?: StoredCredential | null } | null = null;
   grant: { serviceId: string; subject: GrantSubject; canUse: boolean } | null = null;
   current: BusinessServiceRecord | null = serviceRecord();
   usable: UsableOperation[] = [];
   usableIds: string[] = [];
+  credentialCipher: Buffer | null = null;
 
   async listServices() { return this.current ? [this.current] : []; }
   async findService() { return this.current; }
-  async createService(input: { name: string; endpoint: string; registeredBy: string; operations: OperationWrite[] }) {
+  async createService(input: { name: string; endpoint: string; registeredBy: string; operations: OperationWrite[]; credential: StoredCredential | null }) {
     this.created = input;
     return serviceRecord({ id: "svc-new", name: input.name, status: "disabled" });
   }
-  async updateService(input: { id: string; status: ServiceStatus }) {
-    this.updated = { id: input.id, status: input.status };
+  async updateService(input: { id: string; status: ServiceStatus; credential?: StoredCredential | null }) {
+    this.updated = { id: input.id, status: input.status, credential: input.credential };
     return serviceRecord({ status: input.status });
   }
+  async findCredential() { return this.credentialCipher; }
   async setGrant(input: { serviceId: string; subject: GrantSubject; canUse: boolean }) { this.grant = input; }
   async listGrants(): Promise<BusinessGrantRecord[]> { return []; }
   async listAllGrants(): Promise<BusinessGrantRecord[]> { return []; }
@@ -104,7 +108,8 @@ class FakeRepo implements BusinessRepository {
 }
 
 const caller = (outcome: McpCallOutcome): McpCaller => ({ call: vi.fn(async () => outcome) });
-const service = (repo: FakeRepo, mcp: McpCaller, key = SECRET) => new BusinessService(repo, mcp, key);
+const service = (repo: FakeRepo, mcp: McpCaller, key = SECRET, credentialKey = "") =>
+  new BusinessService(repo, mcp, key, credentialKey);
 
 describe("业务服务管理侧", () => {
   it("非平台管理员一律无权", async () => {
@@ -219,6 +224,83 @@ describe("一次只读取数", () => {
     const audit = repo.audits.at(-1)!;
     expect(audit.event).toBe("business.queried");
     expect(Object.keys(audit.metrics!).sort()).toEqual(["durationMs", "operation", "resultCode", "serviceId"]);
+  });
+});
+
+describe("服务访问凭证", () => {
+  const credentialKey = "b".repeat(64);
+
+  it("登记时加密存储凭证，只回显末 4 位提示，明文不落库", async () => {
+    const repo = new FakeRepo();
+    await service(repo, caller({ status: "ok", data: {} }), SECRET, credentialKey).registerService(admin, {
+      name: "Apifox 接口文档", endpoint: "https://api.apifox.com/mcp",
+      operations: [{ operationName: "list_apis" }],
+      credential: { scheme: "bearer", token: "afxp-secret-token-1234" },
+    });
+    expect(repo.created?.credential?.hint).toBe("Bearer ****1234");
+    expect(repo.created?.credential?.cipher).toBeInstanceOf(Buffer);
+    expect(repo.created?.credential?.cipher.toString("utf8")).not.toContain("afxp-secret-token");
+  });
+
+  it("不含凭证登记时凭证列落空", async () => {
+    const repo = new FakeRepo();
+    await service(repo, caller({ status: "ok", data: {} }), SECRET, credentialKey).registerService(admin, {
+      name: "模拟 OA", endpoint: "http://127.0.0.1:3000/api/mock-oa",
+      operations: [{ operationName: "oa_expense_query" }],
+      credential: { scheme: "none" },
+    });
+    expect(repo.created?.credential).toBeNull();
+  });
+
+  it("未配置加密密钥时拒绝落凭证", async () => {
+    const repo = new FakeRepo();
+    await expect(service(repo, caller({ status: "ok", data: {} })).registerService(admin, {
+      name: "Apifox 接口文档", endpoint: "https://api.apifox.com/mcp",
+      operations: [{ operationName: "list_apis" }],
+      credential: { scheme: "bearer", token: "afxp-token" },
+    })).rejects.toMatchObject({ code: "not_configured" });
+  });
+
+  it("更新时缺省保持不变，none 清除", async () => {
+    const repo = new FakeRepo();
+    const svc = service(repo, caller({ status: "ok", data: {} }), SECRET, credentialKey);
+    await svc.updateService(admin, "svc-1", { status: "enabled" });
+    expect(repo.updated?.credential).toBeUndefined();
+    await svc.updateService(admin, "svc-1", { credential: { scheme: "none" } });
+    expect(repo.updated?.credential).toBeNull();
+  });
+
+  it("取数时解密凭证，随请求头带给远端", async () => {
+    const repo = new FakeRepo();
+    repo.credentialCipher = new CredentialCrypto(credentialKey).encrypt("afxp-token-9999");
+    let captured: McpCallInput | undefined;
+    const mcp: McpCaller = { call: async (input) => { captured = input; return { status: "ok", data: { status: "ok", fields: {} } }; } };
+    await service(repo, mcp, SECRET, credentialKey).query(actor(), operation(), { claimNo: "BX-1" });
+    expect(captured!.headers).toEqual({ authorization: "Bearer afxp-token-9999" });
+  });
+
+  it("无凭证的服务不额外带请求头", async () => {
+    let captured: McpCallInput | undefined;
+    const mcp: McpCaller = { call: async (input) => { captured = input; return { status: "ok", data: { status: "ok", fields: {} } }; } };
+    await service(new FakeRepo(), mcp, SECRET).query(actor(), operation(), { claimNo: "BX-1" });
+    expect(captured!.headers).toEqual({});
+  });
+
+  it("解密失败（密钥不符）时收敛为错误且不外发", async () => {
+    const repo = new FakeRepo();
+    repo.credentialCipher = new CredentialCrypto("c".repeat(64)).encrypt("afxp-token");
+    let called = false;
+    const mcp: McpCaller = { call: async () => { called = true; return { status: "ok", data: { status: "ok", fields: {} } }; } };
+    const result = await service(repo, mcp, SECRET, credentialKey).query(actor(), operation(), { claimNo: "BX-1" });
+    expect(result).toMatchObject({ status: "error", fields: {}, externalized: false });
+    expect(called).toBe(false);
+  });
+
+  it("服务已配凭证但加密密钥缺失时收敛为错误", async () => {
+    const repo = new FakeRepo();
+    repo.credentialCipher = Buffer.alloc(40);
+    const result = await service(repo, caller({ status: "ok", data: {} }), SECRET).query(actor(), operation(), { claimNo: "BX-1" });
+    expect(result).toMatchObject({ status: "error", fields: {}, externalized: false });
   });
 });
 

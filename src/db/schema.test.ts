@@ -84,6 +84,12 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!business.rows[0].table) {
       await client.query(await readFile(new URL("./migrations/017_business_mcp_services.sql", import.meta.url), "utf8"));
     }
+    const credential = await client.query<{ present: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'eap' AND table_name = 'business_mcp_services' AND column_name = 'credential_cipher') AS present`);
+    if (business.rows[0].table && !credential.rows[0].present) {
+      await client.query(await readFile(new URL("./migrations/018_business_mcp_credentials.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -378,6 +384,30 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
       has_table_privilege('eap_v1_app','eap.business_mcp_grants','SELECT,INSERT,UPDATE,DELETE') AS grants,
       has_table_privilege('eap_v1_app','eap.business_mcp_services','DELETE') AS services_delete`);
     expect(privileges[0]).toEqual({ services: true, operations: true, grants: true, services_delete: false });
+  });
+  it("业务服务凭证列可空且成对出现，长度越界一律拒绝", async () => {
+    const { rows } = await client.query<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'eap' AND table_name = 'business_mcp_services'
+          AND column_name IN ('credential_cipher', 'credential_hint') ORDER BY column_name`);
+    expect(rows.map((row) => row.column_name)).toEqual(["credential_cipher", "credential_hint"]);
+
+    const serviceId = randomUUID();
+    await client.query(`INSERT INTO eap.business_mcp_services (id,name,endpoint,registered_by)
+      VALUES ($1,'Apifox 接口文档','https://api.apifox.com/mcp','mock:t:admin')`, [serviceId]);
+    // 只写提示不写密文 → 成对约束拒绝。
+    await client.query("SAVEPOINT credential_pair");
+    await expect(client.query("UPDATE eap.business_mcp_services SET credential_hint = 'Bearer ****1234' WHERE id = $1", [serviceId]))
+      .rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT credential_pair");
+    // 密文过短 → 长度约束拒绝。
+    await client.query("SAVEPOINT credential_short");
+    await expect(client.query("UPDATE eap.business_mcp_services SET credential_cipher = $1, credential_hint = 'Bearer ****1234' WHERE id = $2",
+      [Buffer.alloc(2), serviceId])).rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT credential_short");
+    // 成对写入合法值通过。
+    await expect(client.query("UPDATE eap.business_mcp_services SET credential_cipher = $1, credential_hint = 'Bearer ****1234' WHERE id = $2",
+      [Buffer.alloc(40), serviceId])).resolves.toBeDefined();
   });
   it("业务查询审计事件不要求关联文档，未知事件类型仍被拒绝", async () => {
     await expect(client.query(

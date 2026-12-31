@@ -29,8 +29,16 @@ export type BusinessServiceRecord = {
   registeredBy: string;
   createdAt: string;
   updatedAt: string;
+  // 凭证回显提示（如「Bearer ****a1b2」）；null 表示该服务无需凭证。绝不回显明文。
+  credentialHint: string | null;
   operations: BusinessOperationRecord[];
 };
+
+// 服务访问凭证输入：none 表示无凭证 / 清除；bearer 表示随请求头带 Bearer 令牌。
+// 登记时缺省视为 none；更新时缺省（undefined）表示「保持不变」。
+export type BusinessCredentialInput =
+  | { scheme: "none" }
+  | { scheme: "bearer"; token: string };
 
 export type BusinessGrantRecord = {
   serviceId: string;
@@ -57,6 +65,7 @@ export type BusinessServiceInput = {
   name: string;
   endpoint: string;
   operations: BusinessOperationInput[];
+  credential?: BusinessCredentialInput;
 };
 
 export type BusinessServiceUpdateInput = {
@@ -64,6 +73,8 @@ export type BusinessServiceUpdateInput = {
   endpoint?: string;
   status?: ServiceStatus;
   operations?: BusinessOperationInput[];
+  // 缺省（undefined）表示保持现有凭证不变；none 表示清除；bearer 表示更新为新令牌。
+  credential?: BusinessCredentialInput;
 };
 
 // 员工侧可用操作视图：只暴露白名单内的只读操作，携带取数所需的稳定字段。

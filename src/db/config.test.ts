@@ -121,4 +121,21 @@ describe("服务端数据库与存储配置", () => {
       feishu: { appId: "cli_123", appSecret: "sec_456", baseUrl: "https://open.feishu.cn" },
     });
   });
+
+  it("业务只读接入：密钥留空即关闭，给出必须是 64 位十六进制且小写归一", async () => {
+    const { mcpConfig } = await import(modulePath);
+    expect(mcpConfig({})).toEqual({ identitySigningKey: "", credentialKey: "", connectTimeoutMs: 10000 });
+    const key = "AB".repeat(32);
+    expect(mcpConfig({ MCP_IDENTITY_SIGNING_KEY: key, MCP_CREDENTIAL_KEY: key }))
+      .toMatchObject({ identitySigningKey: "ab".repeat(32), credentialKey: "ab".repeat(32) });
+  });
+
+  it.each([
+    { MCP_IDENTITY_SIGNING_KEY: "bad-key" },
+    { MCP_CREDENTIAL_KEY: "bad-key" },
+    { MCP_CONNECT_TIMEOUT_MS: "10" },
+  ])("拒绝无效的业务只读接入配置 %j", async (overrides) => {
+    const { mcpConfig } = await import(modulePath);
+    expect(() => mcpConfig(overrides)).toThrowError(expect.objectContaining({ code: "not_configured" }));
+  });
 });

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { CREDENTIAL_MAX } from "./credentials";
 import {
   FIELD_VALUE_MAX,
   allowedArguments,
   missingRequiredParameters,
+  normalizeCredential,
   normalizeEndpoint,
   normalizeOperation,
   normalizeOperations,
@@ -54,6 +56,33 @@ describe("远端地址归一化", () => {
   it("始终拒绝云元数据地址", () => {
     expect(codeOf(() => normalizeEndpoint("http://169.254.169.254/latest/meta-data"))).toBe("invalid_request");
     expect(codeOf(() => normalizeEndpoint("http://metadata.google.internal/computeMetadata"))).toBe("invalid_request");
+  });
+});
+
+describe("访问凭证归一化", () => {
+  it("none 表示无凭证 / 清除，返回 null", () => {
+    expect(normalizeCredential({ scheme: "none" })).toBeNull();
+  });
+
+  it("bearer 返回去空白后的令牌", () => {
+    expect(normalizeCredential({ scheme: "bearer", token: "  afxp-token-1234  " }))
+      .toEqual({ token: "afxp-token-1234" });
+  });
+
+  it("空令牌、超长令牌与控制字符一律拒绝", () => {
+    expect(codeOf(() => normalizeCredential({ scheme: "bearer", token: "   " }))).toBe("invalid_request");
+    expect(codeOf(() => normalizeCredential({ scheme: "bearer", token: "t".repeat(CREDENTIAL_MAX + 1) })))
+      .toBe("invalid_request");
+    expect(codeOf(() => normalizeCredential({ scheme: "bearer", token: "bad\ninject" }))).toBe("invalid_request");
+  });
+
+  it("未知方案、非字符串令牌与非法形状一律拒绝", () => {
+    expect(codeOf(() => normalizeCredential({ scheme: "basic", token: "x" }))).toBe("invalid_request");
+    expect(codeOf(() => normalizeCredential({ scheme: "bearer", token: 123 }))).toBe("invalid_request");
+    expect(codeOf(() => normalizeCredential({ scheme: "bearer" }))).toBe("invalid_request");
+    expect(codeOf(() => normalizeCredential(null))).toBe("invalid_request");
+    expect(codeOf(() => normalizeCredential([]))).toBe("invalid_request");
+    expect(codeOf(() => normalizeCredential("bearer"))).toBe("invalid_request");
   });
 });
 

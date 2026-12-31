@@ -32,17 +32,30 @@ export type OperationWrite = {
 
 export type GrantSubject = { subjectType: GrantSubjectType; subjectId: string };
 
+// 加密后的访问凭证：密文为 AES-256-GCM 结果；提示只含方案与末 4 位，不含明文。
+export type StoredCredential = { cipher: Buffer; hint: string };
+
 export interface BusinessRepository {
   listServices(): Promise<BusinessServiceRecord[]>;
   findService(id: string): Promise<BusinessServiceRecord | null>;
-  createService(input: { name: string; endpoint: string; registeredBy: string; operations: OperationWrite[] }): Promise<BusinessServiceRecord>;
+  createService(input: {
+    name: string;
+    endpoint: string;
+    registeredBy: string;
+    operations: OperationWrite[];
+    credential: StoredCredential | null;
+  }): Promise<BusinessServiceRecord>;
   updateService(input: {
     id: string;
     name: string;
     endpoint: string;
     status: ServiceStatus;
     operations: OperationWrite[];
+    // 缺省（undefined）保持现有凭证不变；null 清除；给值则覆盖为新凭证。
+    credential?: StoredCredential | null;
   }): Promise<BusinessServiceRecord>;
+  // 取数时按服务编号取回加密凭证密文；无凭证的服务返回 null。绝不返回明文。
+  findCredential(serviceId: string): Promise<Buffer | null>;
   setGrant(input: { serviceId: string; subject: GrantSubject; canUse: boolean; grantedBy: string }): Promise<void>;
   listGrants(serviceId: string): Promise<BusinessGrantRecord[]>;
   listAllGrants(): Promise<BusinessGrantRecord[]>;
@@ -52,7 +65,8 @@ export interface BusinessRepository {
 }
 
 const serviceFields = `id, name, endpoint, transport, status, registered_by AS "registeredBy",
-  created_at::text AS "createdAt", updated_at::text AS "updatedAt"`;
+  created_at::text AS "createdAt", updated_at::text AS "updatedAt",
+  credential_hint AS "credentialHint"`;
 
 const operationFields = `id, service_id AS "serviceId", operation_name AS "operationName", description,
   allowed_parameters AS "allowedParameters", required_parameters AS "requiredParameters",
@@ -151,12 +165,32 @@ export class PgBusiness implements BusinessRepository {
     }
   }
 
+  // 取数时取回加密凭证：只回密文，绝不回明文。
+  async findCredential(serviceId: string): Promise<Buffer | null> {
+    return this.read(async (client) => {
+      const { rows } = await client.query<{ credentialCipher: Buffer | null }>(
+        `SELECT credential_cipher AS "credentialCipher"
+          FROM eap.business_mcp_services WHERE id = $1`, [serviceId]);
+      return rows[0]?.credentialCipher ?? null;
+    });
+  }
+
   // 登记：落库即默认停用（status 由迁移默认值 'disabled' 决定），必须显式启用才对外生效。
-  async createService(input: { name: string; endpoint: string; registeredBy: string; operations: OperationWrite[] }): Promise<BusinessServiceRecord> {
+  async createService(input: {
+    name: string;
+    endpoint: string;
+    registeredBy: string;
+    operations: OperationWrite[];
+    credential: StoredCredential | null;
+  }): Promise<BusinessServiceRecord> {
     const id = randomUUID();
     return this.tx(async (client) => {
-      await client.query(`INSERT INTO eap.business_mcp_services (id, name, endpoint, transport, registered_by)
-        VALUES ($1,$2,$3,'streamable_http',$4)`, [id, input.name, input.endpoint, input.registeredBy]);
+      await client.query(`INSERT INTO eap.business_mcp_services
+        (id, name, endpoint, transport, registered_by, credential_cipher, credential_hint)
+        VALUES ($1,$2,$3,'streamable_http',$4,$5,$6)`, [
+        id, input.name, input.endpoint, input.registeredBy,
+        input.credential?.cipher ?? null, input.credential?.hint ?? null,
+      ]);
       await this.writeOperations(client, id, input.operations);
       const { rows } = await client.query<ServiceRow>(
         `SELECT ${serviceFields} FROM eap.business_mcp_services WHERE id = $1`, [id]);
@@ -172,11 +206,18 @@ export class PgBusiness implements BusinessRepository {
     endpoint: string;
     status: ServiceStatus;
     operations: OperationWrite[];
+    credential?: StoredCredential | null;
   }): Promise<BusinessServiceRecord> {
     return this.tx(async (client) => {
-      const touched = await client.query<{ id: string }>(`UPDATE eap.business_mcp_services
-        SET name = $2, endpoint = $3, status = $4, updated_at = now()
-        WHERE id = $1 RETURNING id`, [input.id, input.name, input.endpoint, input.status]);
+      // 凭证缺省时不触碰该列（保持现状）；null 清空；给值则覆盖。
+      const params: unknown[] = [input.id, input.name, input.endpoint, input.status];
+      let sql = `UPDATE eap.business_mcp_services
+        SET name = $2, endpoint = $3, status = $4, updated_at = now()`;
+      if (input.credential !== undefined) {
+        params.push(input.credential?.cipher ?? null, input.credential?.hint ?? null);
+        sql += `, credential_cipher = $${params.length - 1}, credential_hint = $${params.length}`;
+      }
+      const touched = await client.query<{ id: string }>(`${sql} WHERE id = $1 RETURNING id`, params);
       if (!touched.rows.length) throw new DocumentError("not_found");
       await this.writeOperations(client, input.id, input.operations);
       const { rows } = await client.query<ServiceRow>(

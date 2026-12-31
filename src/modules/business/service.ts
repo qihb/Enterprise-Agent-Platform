@@ -5,13 +5,15 @@ import { DocumentError } from "../documents/errors";
 import {
   allowedArguments,
   missingRequiredParameters,
+  normalizeCredential,
   normalizeEndpoint,
   normalizeOperations,
   normalizeServiceName,
   trimFields,
 } from "./contract";
+import { CredentialCrypto, credentialHint } from "./credentials";
 import { IDENTITY_HEADER, signIdentityCredential } from "./identity";
-import type { BusinessRepository, GrantSubject, OperationWrite } from "./repository";
+import type { BusinessRepository, GrantSubject, OperationWrite, StoredCredential } from "./repository";
 import {
   NO_VISIBLE_RECORD_TEXT,
   type BusinessGrantRecord,
@@ -49,15 +51,45 @@ function toWrites(operations: readonly BusinessServiceRecord["operations"][numbe
 }
 
 export class BusinessService {
+  // 访问凭证加解密器：凭证加密密钥缺省时为 null，此时不接受凭证（无凭证的服务不受影响）。
+  private readonly credentials: CredentialCrypto | null;
+
   constructor(
     private readonly repo: BusinessRepository,
     private readonly caller: McpCaller,
     // 身份凭证签名密钥：缺省视为能力未配置，整体关闭（不登记、不可用、不取数）。
     private readonly identityKey: string,
-  ) {}
+    credentialKey = "",
+  ) {
+    this.credentials = credentialKey ? new CredentialCrypto(credentialKey) : null;
+  }
 
   private get configured(): boolean {
     return this.identityKey.length > 0;
+  }
+
+  // 把归一化后的明文令牌加密为待落库凭证：密钥未配置即拒绝，绝不落明文。
+  private storeCredential(value: { token: string } | null): StoredCredential | null {
+    if (!value) return null;
+    if (!this.credentials) throw new DocumentError("not_configured");
+    return { cipher: this.credentials.encrypt(value.token), hint: credentialHint(value.token) };
+  }
+
+  // 取数前解密凭证并组装请求头：无凭证返回 {}；密钥未配置或解密失败返回 null（调用方收敛为错误）。
+  private async credentialHeaders(serviceId: string): Promise<Record<string, string> | null> {
+    let cipher: Buffer | null;
+    try {
+      cipher = await this.repo.findCredential(serviceId);
+    } catch {
+      return null;
+    }
+    if (!cipher) return {};
+    if (!this.credentials) return null;
+    try {
+      return { authorization: `Bearer ${this.credentials.decrypt(cipher)}` };
+    } catch {
+      return null;
+    }
   }
 
   private requireAdmin(actor: ActorContext) {
@@ -80,7 +112,10 @@ export class BusinessService {
     const name = normalizeServiceName(input?.name);
     const endpoint = normalizeEndpoint(input?.endpoint);
     const operations = normalizeOperations(input?.operations);
-    const service = await this.repo.createService({ name, endpoint, registeredBy: actor.userKey, operations });
+    const credential = this.storeCredential(
+      input?.credential === undefined ? null : normalizeCredential(input.credential),
+    );
+    const service = await this.repo.createService({ name, endpoint, registeredBy: actor.userKey, operations, credential });
     await this.repo.recordAudit("business.service_registered", actor.userKey, {
       serviceId: service.id, operationCount: service.operations.length, status: service.status,
     });
@@ -98,7 +133,11 @@ export class BusinessService {
     const operations = input?.operations === undefined
       ? toWrites(current.operations)
       : normalizeOperations(input.operations);
-    const service = await this.repo.updateService({ id, name, endpoint, status, operations });
+    // 凭证缺省表示保持不变；none 清除；bearer 更新为新令牌。
+    const credential = input?.credential === undefined
+      ? undefined
+      : this.storeCredential(normalizeCredential(input.credential));
+    const service = await this.repo.updateService({ id, name, endpoint, status, operations, credential });
     const disabling = status === "disabled" && current.status !== "disabled";
     await this.repo.recordAudit(
       disabling ? "business.service_disabled" : "business.service_updated",
@@ -158,6 +197,13 @@ export class BusinessService {
       return { ...base, status: "need_clarify", fields: {}, externalized: false, missingParameters: missing };
     }
 
+    // 解密并带上服务访问凭证（如 Bearer 令牌）；密钥未配置或解密失败即收敛为错误，不外发。
+    const headers = await this.credentialHeaders(operation.serviceId);
+    if (headers === null) {
+      await this.auditQuery(actor, operation, "invalid_response", 0);
+      return { ...base, status: "error", fields: {}, externalized: false };
+    }
+
     const identity = signIdentityCredential(actor, this.identityKey);
     const started = Date.now();
     const outcome = await this.caller.call({
@@ -166,6 +212,7 @@ export class BusinessService {
       args: allowedArguments(operation, args),
       identity,
       identityHeader: IDENTITY_HEADER,
+      headers,
       timeoutMs: operation.timeoutMs,
     });
     const durationMs = Date.now() - started;

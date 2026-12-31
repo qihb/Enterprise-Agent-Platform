@@ -85,6 +85,22 @@ describe("只读 MCP 客户端", () => {
     expect(seen).toContain("token-abc");
   });
 
+  it("把自定义请求头（如 Bearer 凭证）随请求带给远端，身份头优先", async () => {
+    const seen: Record<string, string | null> = {};
+    const handler = handlerFor(() => ({ content: [{ type: "text", text: "{\"status\":\"ok\"}" }], structuredContent: { status: "ok" } }));
+    const fetchMock = (async (requestInput: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(requestInput as string, init);
+      seen.authorization = request.headers.get("authorization");
+      seen.identity = request.headers.get(IDENTITY_HEADER);
+      return handler.fetch(request);
+    }) as typeof globalThis.fetch;
+    const caller = new SdkMcpCaller({ fetch: fetchMock, connectTimeoutMs: 3000 });
+    await caller.call(input({ headers: { authorization: "Bearer afxp-token", [IDENTITY_HEADER]: "spoofed" } }));
+    expect(seen.authorization).toBe("Bearer afxp-token");
+    // 身份头最后写入，覆盖自定义头里的同名伪造值。
+    expect(seen.identity).toBe("identity-token");
+  });
+
   it("网络不可达收敛为 unreachable", async () => {
     const failing = (async () => { throw new Error("network down"); }) as unknown as typeof globalThis.fetch;
     const outcome = await new SdkMcpCaller({ fetch: failing, connectTimeoutMs: 3000 }).call(input());

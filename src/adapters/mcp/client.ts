@@ -16,6 +16,8 @@ export type McpCallInput = {
   // 服务端为当前员工签发的一次性身份凭证，随请求头发给业务系统。
   identity: string;
   identityHeader: string;
+  // 服务访问凭证等自定义请求头（如 Authorization: Bearer …）；与身份头合并，身份头优先。
+  headers?: Record<string, string>;
   timeoutMs: number;
   signal?: AbortSignal;
 };
@@ -51,8 +53,10 @@ export class SdkMcpCaller implements McpCaller {
 
   async call(input: McpCallInput): Promise<McpCallOutcome> {
     const connectTimeoutMs = Math.max(this.options.connectTimeoutMs ?? input.timeoutMs, input.timeoutMs);
+    // 合并自定义请求头与平台自签身份头：身份头最后写入，确保不被覆盖。
+    const headers = { ...(input.headers ?? {}), [input.identityHeader]: input.identity };
     const transport = new StreamableHTTPClientTransport(new URL(input.endpoint), {
-      requestInit: { headers: { [input.identityHeader]: input.identity } },
+      requestInit: { headers },
       redirectPolicy: "same-origin",
       ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
     });
