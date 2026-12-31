@@ -617,6 +617,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
       breadcrumb="资料库"
       user={actor ? { name: actor.displayName, meta: userMeta } : null}
       showPermissions={canAccessPermissions}
+      showBusiness={Boolean(actor?.isPlatformAdmin)}
       topbarExtra={mockSwitcher}
       onLogout={() => void logout()}
     >

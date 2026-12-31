@@ -123,6 +123,20 @@ describe("上下文预算装配", () => {
     expect(filterHistoryByPermissions(turns, undefined)).toHaveLength(2);
   });
 
+  it("filterHistoryByPermissions 剔除涉及已停用 / 撤权服务的轮次，无服务信息的不误伤", async () => {
+    const { filterHistoryByPermissions } = await import(budgetPath);
+    const turns = [
+      { role: "user" as const, content: "报销单 BX-1 的状态", serviceIds: ["svc-oa"] },
+      { role: "user" as const, content: "普通提问" },
+    ];
+    const usable = new Set(["svc-keep"]);
+    expect(filterHistoryByPermissions(turns, undefined, usable)).toHaveLength(1);
+    expect(filterHistoryByPermissions(turns, undefined, usable)[0]!.content).toBe("普通提问");
+    expect(filterHistoryByPermissions(turns, undefined, new Set(["svc-oa"]))).toHaveLength(2);
+    // 未提供可用服务集合时不过滤，避免误伤。
+    expect(filterHistoryByPermissions(turns, undefined)).toHaveLength(2);
+  });
+
   it("buildMessages 固定 system 前缀在前、可选摘要次之、本轮 user 在最后", async () => {
     const { buildMessages } = await import(budgetPath);
     const messages = buildMessages({

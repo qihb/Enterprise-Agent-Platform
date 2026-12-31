@@ -1,11 +1,14 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { LocalStorage } from "../adapters/storage/local";
+import { SdkMcpCaller } from "../adapters/mcp/client";
 import { FeishuIdentityProvider } from "../modules/auth/feishu-provider";
 import { MockIdentityProvider } from "../modules/auth/mock-provider";
 import { PgAuth } from "../modules/auth/repository";
 import { AuthService } from "../modules/auth/service";
 import type { ActorContext } from "../modules/auth/types";
+import { PgBusiness } from "../modules/business/repository";
+import { BusinessService, businessTooling } from "../modules/business/service";
 import { DocumentError } from "../modules/documents/errors";
 import { DocumentService } from "../modules/documents/service";
 import { PageCrypto } from "../modules/parsing/crypto";
@@ -92,7 +95,21 @@ export async function qaService(actor?: ActorContext) {
     embeddingProvider(config.embedding),
     llmProvider(config.llm),
     () => documents.list(),
-    { externalEmbedding: config.embedding.provider === "api", fastLlm: fastLlmProvider(config.llm) },
+    {
+      externalEmbedding: config.embedding.provider === "api",
+      fastLlm: fastLlmProvider(config.llm),
+      // 业务只读接入：按当前员工可用操作组装只读工具；能力未配置或装配失败时整体退化为无。
+      business: actor ? async () => {
+        const service = await businessService();
+        const operations = await service.usableOperations(actor);
+        const tooling = businessTooling(service, actor, operations);
+        return {
+          tools: tooling.tools,
+          results: tooling.results,
+          usableServiceIds: await service.usableServiceIds(actor),
+        };
+      } : undefined,
+    },
   );
 }
 
@@ -100,4 +117,14 @@ export async function qaService(actor?: ActorContext) {
 export async function chatRepository(actor?: ActorContext) {
   const { config, pool } = await ensurePool();
   return new PgChat(pool, actor?.userKey ?? LEGACY_LOCAL_ACTOR.userKey, config.encryptionKey);
+}
+
+// 业务服务注册表与只读取数：身份凭证签名密钥缺省时该能力整体关闭（可用服务为空、不取数）。
+export async function businessService() {
+  const { config, pool } = await ensurePool();
+  return new BusinessService(
+    new PgBusiness(pool),
+    new SdkMcpCaller({ connectTimeoutMs: config.mcp.connectTimeoutMs }),
+    config.mcp.identitySigningKey,
+  );
 }

@@ -31,8 +31,10 @@ async function rollSummary(chat: PgChat, service: QaService, sessionId: string) 
 }
 
 // 落库本轮问答，并异步触发滚动摘要；摘要失败不影响已生成回答。
+// 只记本轮涉及的业务服务编号（不落业务正文），供停用 / 撤权后历史证据不再外发。
 async function remember(chat: PgChat, service: QaService, sessionId: string, question: string, result: AgentResult) {
-  await chat.appendRound(sessionId, { question, answer: result.answer ?? "", citations: result.citations });
+  const serviceIds = [...new Set((result.business ?? []).map((item) => item.serviceId))];
+  await chat.appendRound(sessionId, { question, answer: result.answer ?? "", citations: result.citations, serviceIds });
   void rollSummary(chat, service, sessionId).catch(() => {});
 }
 

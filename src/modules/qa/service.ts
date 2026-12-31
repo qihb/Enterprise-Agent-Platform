@@ -1,6 +1,7 @@
 import type { EmbeddingProvider } from "../../adapters/embedding/types";
 import type { LlmProvider } from "../../adapters/llm/types";
 import { ASK_SOURCE, orchestrate } from "../agent/orchestrator";
+import type { BusinessQueryResult } from "../business/types";
 import { filterHistoryByPermissions } from "./context-budget";
 import { rewriteQuestion } from "./rewrite";
 import { summarizeTurns } from "./summary";
@@ -10,7 +11,7 @@ import type { DocumentView } from "../documents/types";
 import type { ParseStatus } from "../parsing/types";
 import type { ChunkHit } from "../../db/qa-repository";
 import type { ChunkCrypto } from "./crypto";
-import { resolveDocument } from "./tools";
+import { resolveDocument, type Tool } from "./tools";
 import { retrieve, type RecallSink } from "./retrieval";
 
 export const QUESTION_MAX_CHARS = 200;
@@ -39,6 +40,15 @@ export type QaServiceOptions = {
   externalEmbedding?: boolean;
   // 轻任务通道（追问改写 / 滚动摘要）：未配置时追问改写自动回退原问题。
   fastLlm?: LlmProvider | null;
+  // 业务只读接入装配器：按当前员工可用操作返回模型可见的只读工具、结构化结果收集器，
+  // 以及当前仍可用的服务编号集合（供历史二次过滤）。缺省表示该能力关闭。
+  business?: () => Promise<QaBusinessContext>;
+};
+
+export type QaBusinessContext = {
+  tools: readonly Tool[];
+  results: () => readonly BusinessQueryResult[];
+  usableServiceIds: readonly string[];
 };
 
 function isExternalApproved(document: DocumentView): boolean {
@@ -92,8 +102,13 @@ export class QaService {
     const effectiveLlm = allowExternal ? this.llm : null;
     const effectiveFastLlm = allowExternal ? this.options.fastLlm ?? null : null;
 
-    // 历史先按当前外发权限二次过滤：撤权或受限资料的旧对话正文不再外发。
-    const history = filterHistoryByPermissions(input.history ?? [], restrictedDocumentIds);
+    // 业务只读接入：按当前员工可用操作组装只读工具；装配失败不影响资料问答（业务路整体退化为无）。
+    const business = this.options.business ? await this.options.business().catch(() => null) : null;
+    const usableServiceIds = business ? new Set(business.usableServiceIds) : undefined;
+
+    // 历史先按当前外发权限二次过滤：撤权或受限资料的旧对话正文不再外发；
+    // 涉及已停用 / 已撤权业务服务的旧轮次同样不再外发。
+    const history = filterHistoryByPermissions(input.history ?? [], restrictedDocumentIds, usableServiceIds);
 
     // 追问改写与话题门控：把含代词的追问改写为独立检索词；切换新话题时轻装上阵（省略历史）。
     input.onStatus?.("rewriting");
@@ -118,7 +133,7 @@ export class QaService {
     const result = await orchestrate(
       {
         question, documentId, history: contextHistory, summary: input.summary ?? null,
-        localChunks, restrictedDocumentIds, signal: input.signal, onDelta: input.onDelta,
+        localChunks, restrictedDocumentIds, usableServiceIds, signal: input.signal, onDelta: input.onDelta,
       },
       {
         listDocuments: async () => visibleDocs,
@@ -145,6 +160,9 @@ export class QaService {
           return texts.length ? texts.join("\n") : null;
         },
         llm: effectiveLlm,
+        // 业务只读工具与结构化结果：能力未配置时为空，模型看不到任何业务操作。
+        businessTools: business?.tools ?? [],
+        businessResults: business?.results,
       },
     );
     const hasExternal = Boolean(this.llm) || Boolean(this.options.externalEmbedding);

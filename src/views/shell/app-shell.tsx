@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ChevronDown, Library, LogOut, ShieldCheck } from "lucide-react";
+import { ChevronDown, Library, LogOut, Plug, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -15,27 +15,30 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { QaWidget } from "../chat/qa-widget";
 
-export type ShellNavKey = "documents" | "permissions";
+export type ShellNavKey = "documents" | "permissions" | "business";
 
 export type ShellUser = { name: string; meta: string };
 
 const NAV_ITEMS: { key: ShellNavKey; href: string; label: string; icon: ReactNode }[] = [
   { key: "documents", href: "/", label: "资料库", icon: <Library /> },
   { key: "permissions", href: "/admin/permissions", label: "权限配置", icon: <ShieldCheck /> },
+  { key: "business", href: "/admin/mcp-services", label: "业务服务", icon: <Plug /> },
 ];
 
 // 统一应用外壳：左侧导航 + 顶栏（面包屑 / 当前用户 / 账号菜单）+ 内容区。
 // 页面内容仍由各视图提供并保留 <main> 语义。
-export function AppShell({ active, breadcrumb, user, showPermissions = true, topbarExtra, onLogout, children }: {
+export function AppShell({ active, breadcrumb, user, showPermissions = true, showBusiness = false, topbarExtra, onLogout, children }: {
   active: ShellNavKey;
   breadcrumb: string;
   user: ShellUser | null;
   showPermissions?: boolean;
+  showBusiness?: boolean;
   topbarExtra?: ReactNode;
   onLogout?: () => void;
   children: ReactNode;
 }) {
-  const items = NAV_ITEMS.filter((item) => item.key !== "permissions" || showPermissions);
+  const items = NAV_ITEMS.filter((item) =>
+    (item.key !== "permissions" || showPermissions) && (item.key !== "business" || showBusiness));
   return (
     <div className="grid min-h-dvh grid-cols-[var(--sidebar-w)_1fr] bg-background max-[960px]:grid-cols-1">
       <aside className="sticky top-0 flex h-dvh flex-col gap-2 border-r border-border bg-card px-3 py-4 max-[960px]:static max-[960px]:h-auto max-[960px]:flex-row max-[960px]:items-center max-[960px]:gap-3 max-[960px]:overflow-x-auto max-[960px]:border-r-0 max-[960px]:border-b max-[960px]:border-border">

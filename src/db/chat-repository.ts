@@ -35,10 +35,17 @@ export type ChatMessage = {
   role: ChatRole;
   content: string;
   citations: ChatCitation[] | null;
+  // 本轮助手回复涉及的只读业务服务编号：服务停用 / 撤权后历史证据不再外发。
+  serviceIds: string[] | null;
   createdAt: string;
 };
 
-export type ChatRound = { question: string; answer: string; citations: readonly ChatCitation[] };
+export type ChatRound = {
+  question: string;
+  answer: string;
+  citations: readonly ChatCitation[];
+  serviceIds?: readonly string[];
+};
 
 export type ChatSession = { id: string; title: string; updatedAt: string; messageCount: number };
 
@@ -89,6 +96,7 @@ type MessageRow = {
   content: string | null;
   contentCipher: Buffer | null;
   citations: unknown;
+  serviceIds: string[] | null;
   createdAt: string;
 };
 
@@ -148,14 +156,18 @@ export class PgChat {
 
   private messageOf(row: MessageRow): ChatMessage | null {
     if (!row.contentCipher && !row.content) return null;
+    const serviceIds = Array.isArray(row.serviceIds) && row.serviceIds.length ? row.serviceIds : null;
     if (row.contentCipher) {
       return {
         id: row.id, role: row.role,
         content: this.crypto.decrypt(row.contentCipher, this.context(row.sessionId, row.id)),
-        citations: readCitations(row.citations), createdAt: row.createdAt,
+        citations: readCitations(row.citations), serviceIds, createdAt: row.createdAt,
       };
     }
-    return { id: row.id, role: row.role, content: row.content ?? "", citations: readCitations(row.citations), createdAt: row.createdAt };
+    return {
+      id: row.id, role: row.role, content: row.content ?? "",
+      citations: readCitations(row.citations), serviceIds, createdAt: row.createdAt,
+    };
   }
 
   async listSessions(limit = CHAT_SESSION_LIMIT): Promise<ChatSession[]> {
@@ -214,7 +226,7 @@ export class PgChat {
     if (!Number.isInteger(limit) || limit < 1 || limit > CHAT_RESTORE_LIMIT) throw new DocumentError("database_failed");
     return this.read(async (client) => {
       const { rows } = await client.query<MessageRow>(`SELECT id, session_id AS "sessionId", role, content,
-        content_cipher AS "contentCipher", citations, created_at::text AS "createdAt"
+        content_cipher AS "contentCipher", citations, service_ids AS "serviceIds", created_at::text AS "createdAt"
         FROM eap.chat_messages WHERE user_key = $1 AND session_id = $2
         ORDER BY created_at DESC, id DESC LIMIT $3`, [this.userKey, sessionId, limit]);
       return rows.reverse().flatMap((row) => { const message = this.messageOf(row); return message ? [message] : []; });
@@ -224,11 +236,13 @@ export class PgChat {
   // 追加一轮问答：问题必写；答案为空（未找到 / 无正文）时只留问题，避免写入空正文。
   // 同一事务内两次插入用 clock_timestamp() 显式取时，保证 created_at 递增、顺序可复现。
   // 若该会话尚无标题，用首问前 30 字加密回填，同时刷新会话活跃时间。
+  // 助手回复另记本轮涉及的只读业务服务编号（至多 20 个）：停用 / 撤权后历史证据不再外发；不落业务正文。
   async appendRound(sessionId: string, round: ChatRound) {
     const question = clamp(round.question.trim(), CHAT_CONTENT_MAX);
     if (!question) return;
     const answer = clamp(round.answer.trim(), CHAT_CONTENT_MAX);
     const citations = answer ? storedCitations(round.citations) : [];
+    const serviceIds = answer ? [...new Set(round.serviceIds ?? [])].slice(0, 20) : [];
     const title = clamp(question, CHAT_TITLE_MAX);
     const titleCipher = this.crypto.encrypt(title, this.context(sessionId, sessionId));
     return this.tx(async (client) => {
@@ -242,10 +256,10 @@ export class PgChat {
       [userId, this.userKey, sessionId, this.crypto.encrypt(question, this.context(sessionId, userId))]);
       if (!answer) return;
       const answerId = randomUUID();
-      await client.query(`INSERT INTO eap.chat_messages (id,user_key,session_id,role,content,content_cipher,citations,created_at)
-        VALUES ($1,$2,$3,'assistant',NULL,$4,$5,clock_timestamp())`,
+      await client.query(`INSERT INTO eap.chat_messages (id,user_key,session_id,role,content,content_cipher,citations,service_ids,created_at)
+        VALUES ($1,$2,$3,'assistant',NULL,$4,$5,$6,clock_timestamp())`,
       [answerId, this.userKey, sessionId, this.crypto.encrypt(answer, this.context(sessionId, answerId)),
-        citations.length ? JSON.stringify(citations) : null]);
+        citations.length ? JSON.stringify(citations) : null, serviceIds.length ? serviceIds : null]);
     });
   }
 
@@ -271,7 +285,7 @@ export class PgChat {
   async uncompressedMessages(sessionId: string): Promise<ChatMessage[]> {
     return this.read(async (client) => {
       const { rows } = await client.query<MessageRow>(`SELECT id, session_id AS "sessionId", role, content,
-        content_cipher AS "contentCipher", citations, created_at::text AS "createdAt"
+        content_cipher AS "contentCipher", citations, service_ids AS "serviceIds", created_at::text AS "createdAt"
         FROM eap.chat_messages WHERE user_key = $1 AND session_id = $2
         ORDER BY created_at, id LIMIT $3`, [this.userKey, sessionId, UNCOMPRESSED_LIMIT]);
       const messages = rows.flatMap((row) => { const message = this.messageOf(row); return message ? [message] : []; });

@@ -35,6 +35,13 @@ export type AuthConfig = {
   };
 };
 
+// 业务系统只读接入（登记式 MCP 注册表）。
+// identitySigningKey 为空视为该能力整体关闭：不登记、不可用、不取数。
+export type McpConfig = {
+  identitySigningKey: string;
+  connectTimeoutMs: number;
+};
+
 export function databaseUrl(value: string | undefined) {
   try {
     const url = new URL(value ?? "");
@@ -117,6 +124,17 @@ export function authConfig(env: Record<string, string | undefined> = process.env
   };
 }
 
+// 身份凭证签名密钥与传输连接超时：密钥留空即整体关闭该能力；一旦给出必须是 64 位十六进制。
+export function mcpConfig(env: Record<string, string | undefined> = process.env): McpConfig {
+  const raw = env.MCP_IDENTITY_SIGNING_KEY?.trim() ?? "";
+  if (raw && !/^[a-f0-9]{64}$/i.test(raw)) throw new DocumentError("not_configured");
+  const connectTimeoutMs = Number(env.MCP_CONNECT_TIMEOUT_MS?.trim() || "10000");
+  if (!Number.isInteger(connectTimeoutMs) || connectTimeoutMs < 500 || connectTimeoutMs > 60000) {
+    throw new DocumentError("not_configured");
+  }
+  return { identitySigningKey: raw.toLowerCase(), connectTimeoutMs };
+}
+
 export function readConfig(env: Record<string, string | undefined> = process.env) {
   const connectionString = databaseUrl(env.DATABASE_URL);
   const encryptionKey = env.DOCUMENT_ENCRYPTION_KEY ?? "";
@@ -127,5 +145,5 @@ export function readConfig(env: Record<string, string | undefined> = process.env
     throw new DocumentError("not_configured");
   }
   return { connectionString, encryptionKey, storageDirectory: normalize(directory),
-    embedding: embeddingConfig(env), llm: llmConfig(env), auth: authConfig(env) };
+    embedding: embeddingConfig(env), llm: llmConfig(env), auth: authConfig(env), mcp: mcpConfig(env) };
 }

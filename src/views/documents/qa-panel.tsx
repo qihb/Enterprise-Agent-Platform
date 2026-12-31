@@ -1,11 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { Loader2, Search } from "lucide-react";
 import type { Reason } from "../../modules/agent/types";
 import type { LocatorType } from "../../modules/parsing/types";
 import { locatorText } from "../../modules/parsing/labels";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,6 +39,25 @@ export type Answer = {
   reason?: Reason;
   source?: string;
   externalBlocked?: boolean;
+  // 实时查询结果：本轮流经只读业务接入取到的结构化卡片（业务正文不落库、不进知识索引）。
+  business?: BusinessCard[];
+};
+
+// 业务只读取数的一次结果（与服务端 BusinessQueryResult 对齐）。
+// ok 以外的取值统一展示「未查到可展示记录」，不透露记录是否存在。
+export type BusinessCard = {
+  serviceId: string;
+  serviceName: string;
+  operationName: string;
+  description: string;
+  status: "ok" | "not_found" | "denied" | "error" | "need_clarify";
+  fields: Record<string, unknown>;
+  queriedAt: string;
+  // 契约标了「允许外发」时结果才随模型上下文外发；否则只出卡片。
+  externalized: boolean;
+  // 合成数据（模拟 OA）标记。
+  synthetic: boolean;
+  missingParameters?: readonly string[];
 };
 
 // 一次问答的最终结果；跨资料库问答额外带上实际使用的会话编号，供窗口续聊。
@@ -142,10 +162,58 @@ export async function askQuestion(
   return done;
 }
 
+const NO_VISIBLE_RECORD = "未查到可展示记录";
+
+// 字段值收敛为可读文本；对象 / 数组序列化展示。
+function fieldText(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "object") {
+    try { return JSON.stringify(value); } catch { return String(value); }
+  }
+  return String(value);
+}
+
+// 查询时间按本地时区展示到秒（业务卡片需注明查询时间）。
+function queryTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+}
+
+// 实时查询区：每张卡片注明来源系统、查询时间与测试标识；无权与不存在统一显示「未查到可展示记录」。
+export function BusinessCards({ results }: { results: readonly BusinessCard[] }) {
+  return <section className="flex flex-col gap-2" aria-label="实时查询">
+    <p className="font-mono text-[11px] tracking-[0.08em] text-ink-muted uppercase">实时查询</p>
+    {results.map((result, index) => <div key={`${result.serviceId}-${result.operationName}-${index}`}
+      className="flex flex-col gap-2 rounded-lg border border-border bg-surface-muted p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <strong className="text-[13px]">{result.serviceName}</strong>
+        <span className="text-xs text-ink-muted">{result.description || result.operationName}</span>
+        {result.synthetic ? <Badge variant="secondary">测试数据</Badge> : null}
+        {result.status === "ok" && !result.externalized ? <Badge variant="outline">未随模型外发</Badge> : null}
+      </div>
+      {result.status === "ok"
+        ? <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+          {Object.entries(result.fields).map(([key, value]) => <Fragment key={key}>
+            <dt className="text-ink-muted">{key}</dt>
+            <dd className="text-ink">{fieldText(value)}</dd>
+          </Fragment>)}
+        </dl>
+        : <p className="text-sm text-ink-muted">{result.status === "need_clarify"
+          ? `需要补充：${(result.missingParameters ?? []).join("、") || "更多信息"}`
+          : result.status === "error" ? "该系统暂时不可用，请稍后重试。" : NO_VISIBLE_RECORD}</p>}
+      <span className="text-[11px] text-ink-muted">来源系统 · {result.serviceName} · 查询时间 {queryTime(result.queriedAt)}</span>
+    </div>)}
+  </section>;
+}
+
 export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: (citation: Citation) => void; label?: string }) {
   const showFiles = showsReferencedFiles(answer.citations);
   const local = answer.localCitations ?? [];
   const source = answer.source ? SOURCE_LABEL[answer.source] ?? answer.source : null;
+  const business = answer.business ?? [];
   return <div className="flex flex-col gap-3">
     {source ? <p className="font-mono text-[11px] tracking-[0.08em] text-ink-muted uppercase">来源 · {source}</p> : null}
     {answer.externalBlocked ? (
@@ -154,6 +222,8 @@ export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: 
       </Alert>
     ) : null}
     {label ? <p className="text-xs text-ink-muted">提问范围 · {label}</p> : null}
+    {/* 有业务取数时把答案分为「制度依据」与「实时查询」两区；否则维持原样。 */}
+    {business.length ? <p className="font-mono text-[11px] tracking-[0.08em] text-ink-muted uppercase">制度依据</p> : null}
     {answer.answer
       ? <pre className="rounded-lg border border-border bg-surface-muted p-3 text-sm whitespace-pre-wrap text-ink">{answer.answer}</pre>
       : <p className="rounded-lg border border-dashed border-line-strong p-3 text-sm text-ink-muted">{EMPTY_TEXT[answer.reason ?? "found"]}</p>}
@@ -181,6 +251,7 @@ export function AnswerView({ answer, onJump, label }: { answer: Answer; onJump: 
         </li>;
       })}</ul>
     </div> : null}
+    {business.length ? <BusinessCards results={business} /> : null}
   </div>;
 }
 

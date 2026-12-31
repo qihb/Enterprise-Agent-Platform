@@ -64,15 +64,24 @@ export function sseFrame(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-// 会话历史消息 → 标准多轮轮次；携带引用资料编号，供发往外部模型前的权限二次过滤。
-type StoredTurn = { role: "user" | "assistant"; content: string; citations?: readonly { documentId: string }[] | null };
+// 会话历史消息 → 标准多轮轮次；携带引用资料编号与业务服务编号，供发往外部模型前的权限二次过滤。
+type StoredTurn = {
+  role: "user" | "assistant";
+  content: string;
+  citations?: readonly { documentId: string }[] | null;
+  serviceIds?: readonly string[] | null;
+};
 
 export function turnsFromMessages(messages: readonly StoredTurn[], limit: number): Turn[] {
   return messages.slice(-limit).map((message) => {
     const ids = message.citations?.map((citation) => citation.documentId);
-    return ids?.length
-      ? { role: message.role, content: message.content, documentIds: [...new Set(ids)] }
-      : { role: message.role, content: message.content };
+    const serviceIds = message.serviceIds?.length ? [...new Set(message.serviceIds)] : undefined;
+    return {
+      role: message.role,
+      content: message.content,
+      ...(ids?.length ? { documentIds: [...new Set(ids)] } : {}),
+      ...(serviceIds ? { serviceIds } : {}),
+    };
   });
 }
 

@@ -220,6 +220,7 @@ export function PermissionsView() {
 
   return (
     <AppShell active="permissions" breadcrumb="权限配置" user={actor ? { name: actor.displayName, meta: userMeta } : null}
+      showBusiness={Boolean(actor?.isPlatformAdmin)}
       onLogout={() => void logout()}>
       <main className="flex flex-col gap-6">
         <header className="flex flex-wrap items-end justify-between gap-6">

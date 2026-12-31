@@ -43,12 +43,19 @@ export function trimChunks(chunks: readonly RetrievedChunk[], budgetTokens: numb
 
 // 历史外发二次过滤：本轮一旦判定某些资料受限 / 禁外发，旧对话里引用了这些资料的轮次正文
 // 就不再随历史发给外部模型。无引用信息（documentIds 缺省）的轮次保持不变，避免误伤存量历史。
+// 业务侧同理：旧轮次涉及的服务若已停用 / 撤权（不在当前可用集合内），该轮正文不再外发。
 export function filterHistoryByPermissions(
   turns: readonly Turn[],
   restrictedDocumentIds?: ReadonlySet<string>,
+  usableServiceIds?: ReadonlySet<string>,
 ): Turn[] {
-  if (!restrictedDocumentIds?.size) return [...turns];
-  return turns.filter((turn) => !turn.documentIds?.some((id) => restrictedDocumentIds.has(id)));
+  const byDocument = Boolean(restrictedDocumentIds?.size);
+  if (!byDocument && usableServiceIds === undefined) return [...turns];
+  return turns.filter((turn) => {
+    if (byDocument && turn.documentIds?.some((id) => restrictedDocumentIds!.has(id))) return false;
+    if (usableServiceIds && turn.serviceIds?.some((id) => !usableServiceIds.has(id))) return false;
+    return true;
+  });
 }
 
 // 按预算裁剪历史：从最近往前保留，累计超预算即停；必要时丢弃开头以保持以 user 起始。

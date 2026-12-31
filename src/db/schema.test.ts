@@ -80,6 +80,10 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (formats.rows[0] && !formats.rows[0].present) {
       await client.query(await readFile(new URL("./migrations/016_document_formats.sql", import.meta.url), "utf8"));
     }
+    const business = await client.query<{ table: string | null }>("SELECT to_regclass('eap.business_mcp_services')::text AS table");
+    if (!business.rows[0].table) {
+      await client.query(await readFile(new URL("./migrations/017_business_mcp_services.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -96,7 +100,8 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
       "SELECT tablename FROM pg_tables WHERE schemaname = 'eap' ORDER BY tablename",
     );
     expect(rows.map((row) => row.tablename)).toEqual([
-      "audit_events", "auth_sessions", "chat_messages", "chat_sessions", "chat_summaries",
+      "audit_events", "auth_sessions", "business_mcp_grants", "business_mcp_operations", "business_mcp_services",
+      "chat_messages", "chat_sessions", "chat_summaries",
       "document_acl", "document_blocks", "document_chunks", "document_parse_jobs", "documents",
       "upload_permissions", "user_platform_roles",
     ]);
@@ -337,5 +342,49 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
       `SELECT (SELECT count(*) FROM eap.chat_messages WHERE session_id = $1)::text AS messages,
         (SELECT count(*) FROM eap.chat_summaries WHERE session_id = $1)::text AS summaries`, [sessionId]);
     expect(left.rows[0]).toEqual({ messages: "0", summaries: "0" });
+  });
+  it("业务服务三张表默认停用、参数白名单自洽，且应用角色只拿必需读写", async () => {
+    const serviceId = randomUUID();
+    await client.query("INSERT INTO eap.business_mcp_services (id,name,endpoint,registered_by) VALUES ($1,'模拟 OA','http://127.0.0.1:3000/api/mock-oa','mock:t:admin')", [serviceId]);
+    const { rows: defaults } = await client.query<{ status: string }>(
+      "SELECT status FROM eap.business_mcp_services WHERE id = $1", [serviceId]);
+    expect(defaults[0]?.status).toBe("disabled");
+
+    // 只读硬约束：不允许登记非只读操作。
+    await client.query("SAVEPOINT not_readonly");
+    await expect(client.query(`INSERT INTO eap.business_mcp_operations
+      (id,service_id,operation_name,read_only) VALUES ($1,$2,'oa_expense_submit',false)`, [randomUUID(), serviceId]))
+      .rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT not_readonly");
+
+    // 必填参数必须是参数白名单子集。
+    await client.query("SAVEPOINT bad_required");
+    await expect(client.query(`INSERT INTO eap.business_mcp_operations
+      (id,service_id,operation_name,allowed_parameters,required_parameters)
+      VALUES ($1,$2,'oa_expense_query',ARRAY['expense_no'],ARRAY['expense_no','extra'])`, [randomUUID(), serviceId]))
+      .rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT bad_required");
+
+    await expect(client.query(`INSERT INTO eap.business_mcp_operations
+      (id,service_id,operation_name,allowed_parameters,required_parameters,display_fields)
+      VALUES ($1,$2,'oa_expense_query',ARRAY['expense_no'],ARRAY['expense_no'],ARRAY['expense_no','status'])`,
+    [randomUUID(), serviceId])).resolves.toBeDefined();
+
+    const { rows: privileges } = await client.query<{
+      services: boolean; operations: boolean; grants: boolean; services_delete: boolean;
+    }>(`SELECT
+      has_table_privilege('eap_v1_app','eap.business_mcp_services','SELECT,INSERT,UPDATE') AS services,
+      has_table_privilege('eap_v1_app','eap.business_mcp_operations','SELECT,INSERT,UPDATE,DELETE') AS operations,
+      has_table_privilege('eap_v1_app','eap.business_mcp_grants','SELECT,INSERT,UPDATE,DELETE') AS grants,
+      has_table_privilege('eap_v1_app','eap.business_mcp_services','DELETE') AS services_delete`);
+    expect(privileges[0]).toEqual({ services: true, operations: true, grants: true, services_delete: false });
+  });
+  it("业务查询审计事件不要求关联文档，未知事件类型仍被拒绝", async () => {
+    await expect(client.query(
+      "INSERT INTO eap.audit_events (id,event_type,actor_id,document_id,capability,metrics) VALUES ($1,'business.queried','mock:t:emp-a',NULL,'business.mock-oa', $2)",
+      [randomUUID(), JSON.stringify({ toolCalls: 1 })])).resolves.toBeDefined();
+    await expect(client.query(
+      "INSERT INTO eap.audit_events (id,event_type,actor_id) VALUES ($1,'business.dropped','mock:t:emp-a')", [randomUUID()]))
+      .rejects.toMatchObject({ code: "23514" });
   });
 });
