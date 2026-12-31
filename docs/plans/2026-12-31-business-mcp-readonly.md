@@ -82,7 +82,7 @@
   - 结果：迁移文件 `017_business_mcp_services.sql` 已写出（含审计事件白名单扩至 17 类）。
 - [x] 0.2 应用迁移到两个库
   - 做了什么：把新迁移应用到测试库与开发库。
-  - 结果：已应用到本机开发库 `eap_v1_local`（迁移角色 `eap_v1_migrator`，`ALLOW_DATABASE_MIGRATION=yes`）；三张业务表与 `chat_messages.service_ids` 已建，应用角色可读。`eap_v1_test` 待需要跑集成测试时再应用。
+  - 结果：已应用到本机开发库 `eap_v1_local` 与测试库 `eap_v1_test`（迁移角色 `eap_v1_migrator`，`ALLOW_DATABASE_MIGRATION=yes`）；三张业务表与 `chat_messages.service_ids` 已建，应用角色可读。后续 `018`（访问凭证）亦已一并应用到两库。
 
 ### 阶段 A · 注册表与管理端
 - [x] A.1 服务登记与契约读写

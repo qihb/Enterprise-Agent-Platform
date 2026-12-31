@@ -71,7 +71,7 @@
 ### 阶段 0 · 凭证存储
 - [x] 0.1 服务表加凭证字段
   - 做了什么：给服务表加"加密凭证 + 回显提示"两列。
-  - 结果：已写出 `018_business_mcp_credentials.sql`（两列可空，成对与长度约束已加）；**迁移待授权应用到 `eap_v1_test` / `eap_v1_local`**。
+  - 结果：已写出 `018_business_mcp_credentials.sql`（两列可空，成对与长度约束已加）；**已应用到 `eap_v1_test` 与 `eap_v1_local`**（迁移角色 `eap_v1_migrator`，`ALLOW_DATABASE_MIGRATION=yes`），两库均已核实列、三条约束与迁移记录；`eap_v1_test` 同时补应用了先前缺失的 `017`。
 - [x] 0.2 凭证加解密工具
   - 做了什么：加一个把凭证加密、解密的小工具，复用现有加密写法。
   - 结果：已完成 `src/modules/business/credentials.ts`（AES-256-GCM + HKDF，独立派生域，单测覆盖随机 IV / 篡改拒绝 / 密钥校验）。
@@ -117,7 +117,7 @@
 - 配置：`.env.example`
 
 ## 关键待授权点
-- **应用迁移 018**：应用到测试库 `eap_v1_test` 与开发库 `eap_v1_local`，不碰生产。**状态：SQL 已就绪，待用户授权后执行。**
+- **应用迁移 018**：应用到测试库 `eap_v1_test` 与开发库 `eap_v1_local`，不碰生产。**状态：已应用（`eap_v1_migrator`，`ALLOW_DATABASE_MIGRATION=yes`），两库均已核实。**
 - **凭证加密密钥来源**：✅ 已确认——**独立密钥** `MCP_CREDENTIAL_KEY`（64 位十六进制），不复用 `DOCUMENT_ENCRYPTION_KEY`，避免与文档加密混用。
 - **是否纳入"远端工具探测导入"**：✅ 已确认——**本期不纳入**（会引入一次真实出网调用）。
 - **出网要求**：生产环境需能访问 `https://api.apifox.com`。
@@ -146,6 +146,6 @@
 
 ## 当前状态
 - 阶段 0（凭证存储）、阶段 A（凭证注入）、阶段 C.2（同步文档）**已实现并自测通过**（`typecheck` / `lint` / `test` 全通过）。
-- 待授权：应用迁移 018 到 `eap_v1_test` / `eap_v1_local`。
+- 迁移 018 已应用到 `eap_v1_test` 与 `eap_v1_local`（`eap_v1_test` 同时补应用了缺失的 `017`），两库均已核实列、约束与迁移记录。
 - 待实测：阶段 B.1/B.2 登记真实 Apifox 服务与落实只读契约、阶段 C.1 端到端验收（需真实地址与令牌）。
 - 不纳入：阶段 B.3 远端工具探测导入。
