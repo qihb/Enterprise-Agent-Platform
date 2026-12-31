@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Download, RefreshCw } from "lucide-react";
-import { completed, type BlockView, type ParseJob } from "../../modules/parsing/types";
+import { completed, type BlockView, type ParseJob, type SourceType } from "../../modules/parsing/types";
 import { parseLabel, parseErrorReason, locatorText, unitLabel } from "../../modules/parsing/labels";
 import type { DocumentView } from "../../modules/documents/types";
 import { QuestionPanel, type Citation } from "./qa-panel";
@@ -18,16 +18,15 @@ import { cn } from "@/lib/utils";
 const PdfCanvas = dynamic(() => import("./pdf-canvas").then((module) => module.PdfCanvas), {
   ssr: false, loading: () => <p className="text-sm text-ink-muted">正在加载 PDF 阅读组件…</p>,
 });
-export function PageText({ page, loading, sourceType }: { page: BlockView | null; loading: boolean; sourceType: "pdf" | "docx" }) {
+export function PageText({ page, loading, sourceType }: { page: BlockView | null; loading: boolean; sourceType: SourceType }) {
+  const unit = unitLabel(sourceType);
   return <div className="flex flex-col gap-2">
     {loading ? <p className="text-sm text-ink-muted">正在读取正文…</p>
       : page ? <><div className="text-xs text-ink-muted">{locatorText(page)} <span>{page.textLength} 字符 · 已解密</span></div>
         {page.extractionStatus === "no_text"
-          ? <p className="text-sm text-ink-muted">{sourceType === "docx"
-            ? "本段未提取到文本，可能为图片或空白内容；本轮不含 OCR。"
-            : "本页未提取到文本。可能为空白页或图片文字，请对照原 PDF；本轮不含 OCR。"}</p>
+          ? <p className="text-sm text-ink-muted">本{unit.one}未提取到文本，可能为空白或图片内容；本轮不含 OCR。</p>
           : <pre className="rounded-lg border border-border bg-surface-muted p-3 text-sm whitespace-pre-wrap text-ink">{page.text}</pre>}</>
-        : <p className="text-sm text-ink-muted">{sourceType === "docx" ? "解析完成后，逐块正文将在这里显示。" : "解析完成后，逐页正文将在这里显示。"}</p>}
+        : <p className="text-sm text-ink-muted">解析完成后，逐{unit.one}正文将在这里显示。</p>}
   </div>;
 }
 
@@ -43,10 +42,10 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
   const [page, setPage] = useState<BlockView | null>(null);
   const [loading, setLoading] = useState(false);
   const [pdfError, setPdfError] = useState("");
-  // DOCX 无原始版式可画，默认停在「解析正文」；PDF 仍先看原 PDF。
-  const [tab, setTab] = useState<"pdf" | "text">(document.sourceType === "docx" ? "text" : "pdf");
+  // 仅 PDF 有原始版式可画，默认停在「原 PDF」；其余格式默认停在「解析正文」。
+  const [tab, setTab] = useState<"pdf" | "text">(document.sourceType === "pdf" ? "pdf" : "text");
   const [revision, setRevision] = useState(0);
-  const isDocx = document.sourceType === "docx";
+  const isPdf = document.sourceType === "pdf";
   const unit = unitLabel(document.sourceType);
   const onPdfCount = useCallback((count: number) => setPageCount(count), []);
   const onPdfFailure = useCallback((error: string) => setPdfError(error), []);
@@ -150,7 +149,7 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
             <RefreshCw />重新检查
           </Button>
           <Button variant="outline" size="sm" nativeButton={false} render={<a href={`/api/documents/${document.id}/file`} />}>
-            <Download />{isDocx ? "下载原文件" : "下载原 PDF"}
+            <Download />{isPdf ? "下载原 PDF" : "下载原文件"}
           </Button>
         </div>
       </div>
@@ -162,12 +161,12 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
           <span className="text-xs text-ink-muted">{job.progressPages}/{job.totalPages} {unit.count}</span></div> : null}
       </> : null}
       {parseError ? <Alert variant="destructive"><AlertDescription>{parseError}</AlertDescription></Alert> : null}
-      {job?.status === "partial" ? <Alert><AlertDescription>{isDocx ? "部分内容没有可提取文字，请逐块核对；不代表其他内容的提取质量已验收。" : "部分页面没有可提取文字，请逐页核对；不代表其他页面的提取质量已验收。"}</AlertDescription></Alert> : null}
-      {job?.status === "no_text" ? <Alert><AlertDescription>{isDocx ? "整份资料未提取到文字，可能是图片或特殊内容；本轮不含 OCR，暂无法用于提问。" : "整份资料未提取到文字，可能是扫描件（图片型 PDF）；本轮不含 OCR，暂无法用于提问。"}</AlertDescription></Alert> : null}
+      {job?.status === "partial" ? <Alert><AlertDescription>{isPdf ? "部分页面没有可提取文字，请逐页核对；不代表其他页面的提取质量已验收。" : "部分内容没有可提取文字，请逐块核对；不代表其他内容的提取质量已验收。"}</AlertDescription></Alert> : null}
+      {job?.status === "no_text" ? <Alert><AlertDescription>{isPdf ? "整份资料未提取到文字，可能是扫描件（图片型 PDF）；本轮不含 OCR，暂无法用于提问。" : "整份资料未提取到文字，可能是图片或特殊内容；本轮不含 OCR，暂无法用于提问。"}</AlertDescription></Alert> : null}
       {message ? <Alert variant="destructive"><AlertDescription>{message}</AlertDescription></Alert> : null}
 
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs text-ink-muted">{isDocx ? "按标题分节，序号为块顺序" : "PDF 页序号，不一定对应印刷页码"}</span>
+        <span className="text-xs text-ink-muted">{isPdf ? "PDF 页序号，不一定对应印刷页码" : "按块切分，序号为块顺序"}</span>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" disabled={pageNumber <= 1} onClick={() => turn(pageNumber - 1)}>上一{unit.one}</Button>
           <strong className="min-w-[70px] text-center text-[13px]">{pageNumber} / {total || "--"}</strong>
@@ -175,12 +174,7 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
         </div>
       </div>
 
-      {isDocx ? (
-        <section className="flex flex-col gap-2 rounded-xl border border-border p-4">
-          <h3 className="flex items-baseline gap-2 text-[13px] font-semibold">解析正文 <span className="text-xs font-normal text-ink-muted">数据库读取 · 纯文本</span></h3>
-          <PageText page={shownPage} loading={canRead && (loading || !shownPage) && !message} sourceType={document.sourceType} />
-        </section>
-      ) : (
+      {isPdf ? (
         <Tabs value={tab} onValueChange={(value) => setTab(value as "pdf" | "text")}>
           <TabsList>
             <TabsTrigger value="pdf">原 PDF</TabsTrigger>
@@ -201,6 +195,11 @@ export function DocumentPreview({ document, onClose, initialPage = 1 }: { docume
             </section>
           </TabsContent>
         </Tabs>
+      ) : (
+        <section className="flex flex-col gap-2 rounded-xl border border-border p-4">
+          <h3 className="flex items-baseline gap-2 text-[13px] font-semibold">解析正文 <span className="text-xs font-normal text-ink-muted">数据库读取 · 纯文本</span></h3>
+          <PageText page={shownPage} loading={canRead && (loading || !shownPage) && !message} sourceType={document.sourceType} />
+        </section>
       )}
 
       {unavailable ? null : <QuestionPanel documentId={document.id} documentName={document.filename} onJump={goto} />}

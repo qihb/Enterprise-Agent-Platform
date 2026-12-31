@@ -73,6 +73,13 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
     if (!blocks.rows[0].table) {
       await client.query(await readFile(new URL("./migrations/015_document_blocks.sql", import.meta.url), "utf8"));
     }
+    const formats = await client.query<{ present: boolean }>(
+      `SELECT (pg_get_constraintdef(oid) LIKE '%xlsx%') AS present
+        FROM pg_constraint WHERE conname = 'documents_source_type_check'
+          AND conrelid = 'eap.documents'::regclass`);
+    if (formats.rows[0] && !formats.rows[0].present) {
+      await client.query(await readFile(new URL("./migrations/016_document_formats.sql", import.meta.url), "utf8"));
+    }
     id = randomUUID();
     await client.query(`INSERT INTO eap.documents
       (id,owner_id,filename,storage_key,size_bytes,content_hash) VALUES ($1,'local-demo','test.pdf',$2,50,$3)`,
@@ -104,13 +111,47 @@ describe.skipIf(!connectionString)("真实 PostgreSQL 表约束（事务回滚�
   });
   it.each([
     ["owner_id", " "], ["owner_id", " local-demo"], ["filename", "../bad.pdf"],
-    ["filename", "bad.txt"], ["filename", "bad\n.pdf"], ["filename", ""],
+    ["filename", "bad.csv"], ["filename", "bad\n.pdf"], ["filename", ""],
     ["size_bytes", 4], ["size_bytes", 104857601], ["content_hash", "bad"],
     ["storage_key", `${randomUUID()}.pdf.enc`], ["classification", "public"],
     ["share_scope", "department"], ["status", "queued"], ["cleanup_pending", true],
   ])("拒绝非法 %s 字段：%s", async (field, value) => {
     await expect(client.query(`UPDATE eap.documents SET ${field} = $1 WHERE id = $2`, [value, id]))
       .rejects.toMatchObject({ code: "23514" });
+  });
+  it("资料格式白名单放开到 Markdown、纯文本与 Excel，块定位放开到行与工作表", async () => {
+    const mdId = randomUUID();
+    // 文本格式可小到 1 字节（如「# A」3 字节）；二进制格式仍须 ≥5 字节。
+    await client.query(`INSERT INTO eap.documents (id,owner_id,filename,storage_key,size_bytes,content_hash)
+      VALUES ($1,'local-demo','说明.md',$2,3,$3)`, [mdId, `${mdId}.md.enc`, "c".repeat(64)]);
+    for (const [index, [name, type]] of ([["记录.txt", "txt"], ["台账.xlsx", "xlsx"]] as const).entries()) {
+      const docId = randomUUID();
+      await client.query(`INSERT INTO eap.documents (id,owner_id,filename,storage_key,size_bytes,content_hash)
+        VALUES ($1,'local-demo',$2,$3,5,$4)`, [docId, name, `${docId}.${type}.enc`, String(index).repeat(64)]);
+    }
+    await client.query("SAVEPOINT bad_ext");
+    const csvId = randomUUID();
+    await expect(client.query(`INSERT INTO eap.documents (id,owner_id,filename,storage_key,size_bytes,content_hash)
+      VALUES ($1,'local-demo','bad.csv',$2,5,$3)`, [csvId, `${csvId}.csv.enc`, "e".repeat(64)]))
+      .rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT bad_ext");
+
+    const jobId = randomUUID();
+    await client.query("INSERT INTO eap.document_parse_jobs (id,document_id,parser_version) VALUES ($1,$2,'test')", [jobId, mdId]);
+    const insertBlock = `INSERT INTO eap.document_blocks
+      (document_id,job_id,block_index,locator_type,locator_label,text_ciphertext,text_length,extraction_status)
+      VALUES ($1,$2,$3,$4,$5,$6,5,'text')`;
+    await client.query(insertBlock, [mdId, jobId, 1, "sheet", "Sheet1!A1:B2", Buffer.alloc(30)]);
+    await client.query(insertBlock, [mdId, jobId, 2, "line", null, Buffer.alloc(30)]);
+    // 行块无标签、标题/工作表块必须有标签，其余组合一律拒绝。
+    await client.query("SAVEPOINT bad_label");
+    await expect(client.query(insertBlock, [mdId, jobId, 3, "line", "第 3 行", Buffer.alloc(30)]))
+      .rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT bad_label");
+    await client.query("SAVEPOINT missing_label");
+    await expect(client.query(insertBlock, [mdId, jobId, 3, "heading", null, Buffer.alloc(30)]))
+      .rejects.toMatchObject({ code: "23514" });
+    await client.query("ROLLBACK TO SAVEPOINT missing_label");
   });
   it("删除状态必须有删除时间", async () => {
     await expect(client.query("UPDATE eap.documents SET status = 'deleted' WHERE id = $1", [id]))

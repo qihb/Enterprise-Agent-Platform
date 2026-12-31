@@ -46,6 +46,27 @@ describe("受控加密文件", () => {
     expect(await readdir(directory)).toEqual([]);
   });
 
+  it("接受 Markdown / 纯文本 / Excel：文本按无 NUL 校验，Excel 按 OOXML 魔数", async () => {
+    const { store } = await setup();
+    const md = Buffer.from("# 标题\n\n正文");
+    const txt = Buffer.from("第一行\n第二行\n");
+    const xlsx = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(64)]);
+    expect(await store.save(new Response(md).body, "md")).toMatchObject({ sourceType: "md", sizeBytes: md.length });
+    expect(await store.save(new Response(txt).body, "txt")).toMatchObject({ sourceType: "txt" });
+    const saved = await store.save(new Response(xlsx).body, "xlsx");
+    expect(saved.storageKey).toMatch(/\.xlsx\.enc$/);
+    expect(await store.read(saved.storageKey)).toEqual(xlsx);
+  });
+
+  it("拒绝伪装成文本的二进制、空文本与假 Excel，且不残留文件", async () => {
+    const { directory, store } = await setup();
+    await expect(store.save(new Response(Buffer.from([0x23, 0x00, 0x01, 0x02])).body, "md"))
+      .rejects.toMatchObject({ code: "invalid_pdf" });
+    await expect(store.save(new Response(Buffer.alloc(0)).body, "txt")).rejects.toMatchObject({ code: "invalid_pdf" });
+    await expect(store.save(new Response("not excel").body, "xlsx")).rejects.toMatchObject({ code: "invalid_pdf" });
+    expect(await readdir(directory)).toEqual([]);
+  });
+
   it("流式超限时拒绝保存且不残留文件", async () => {
     const { directory, store } = await setup();
     await expect(store.save(new Response(pdf).body, "pdf", 8)).rejects.toMatchObject({ code: "too_large" });

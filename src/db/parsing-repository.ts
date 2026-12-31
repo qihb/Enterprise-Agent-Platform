@@ -6,10 +6,13 @@ import { canManageRecord, documentReadableSql, LEGACY_LOCAL_ACTOR, type Document
 import type { SqlConnection, SqlPool } from "./repository";
 
 // Kept independent from the parser import so HTTP requests never load the PDF engine.
-// 两种格式各有一份解析器版本；入队时按文档 source_type 选定，publish 时按同值校验。
+// 每种格式各有一份解析器版本；入队时按文档 source_type 选定，publish 时按同值校验。
 export const PARSER_VERSIONS: Record<SourceType, string> = {
   pdf: "pdfjs-6.5.438/lines-v1",
   docx: "mammoth-1.13.1/blocks-v1",
+  md: "markdown-native/blocks-v1",
+  txt: "text-native/lines-v1",
+  xlsx: "xlsx-0.18.5/blocks-v1",
 };
 
 const fields = `j.id, j.document_id AS "documentId", j.status, j.parser_version AS "parserVersion",

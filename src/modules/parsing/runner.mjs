@@ -1,6 +1,15 @@
 // This child receives document bytes only, never database credentials or encryption keys.
-const sourceType = process.argv[2] === "docx" ? "docx" : "pdf";
+// 按格式惰性加载解析器：只 import 当前格式所需的引擎，互不加载。
+const PARSERS = {
+  pdf: ["../../adapters/parsing/pdfjs.mjs", "extractPdf"],
+  docx: ["../../adapters/parsing/mammoth.mjs", "extractDocx"],
+  md: ["../../adapters/parsing/markdown.mjs", "extractMarkdown"],
+  txt: ["../../adapters/parsing/text.mjs", "extractText"],
+  xlsx: ["../../adapters/parsing/xlsx.mjs", "extractXlsx"],
+};
+const entry = PARSERS[process.argv[2]];
 try {
+  if (!entry) throw Object.assign(new Error(), { code: "worker_failed" });
   const chunks = [];
   let length = 0;
   for await (const chunk of process.stdin) {
@@ -8,9 +17,8 @@ try {
     if (length > 104857600) throw Object.assign(new Error(), { code: "limit_exceeded" });
     chunks.push(chunk);
   }
-  // 按格式惰性加载解析器：PDF 子进程不会加载 DOCX 引擎，反之亦然。
-  const parser = await import(sourceType === "docx" ? "../../adapters/parsing/mammoth.mjs" : "../../adapters/parsing/pdfjs.mjs");
-  const extract = sourceType === "docx" ? parser.extractDocx : parser.extractPdf;
+  const parser = await import(entry[0]);
+  const extract = parser[entry[1]];
   const blocks = await extract(Buffer.concat(chunks), {
     // 进度只走 stderr（NDJSON），stdout 保持单一结果 JSON 协议不变。
     onProgress: ({ pageNumber, totalPages }) => {

@@ -6,7 +6,7 @@ import { PARSER_VERSIONS } from "../../db/parsing-repository";
 
 export type ParserResult = { blocks: ExtractedBlock[]; parserVersion: string; rssBytes: number };
 export type ParseProgress = { page: number; total: number };
-const LOCATORS: LocatorType[] = ["page", "heading", "paragraph"];
+const LOCATORS: LocatorType[] = ["page", "heading", "paragraph", "line", "sheet"];
 const fail = (code: ParseErrorCode, pages?: number) => Object.assign(new Error(code), { code, pages });
 
 export async function runParser(
@@ -66,7 +66,7 @@ export async function runParser(
           || result.blocks.some((b: ExtractedBlock, i: number) => !LOCATORS.includes(b.locatorType)
             || b.blockIndex !== i + 1 || typeof b.text !== "string"
             || (b.locatorLabel !== null && typeof b.locatorLabel !== "string")
-            || (b.locatorType === "heading") !== (b.locatorLabel !== null)
+            || (b.locatorType === "heading" || b.locatorType === "sheet") !== (b.locatorLabel !== null)
             || b.extractionStatus !== (b.text ? "text" : "no_text"))
           || result.blocks.reduce((n: number, b: ExtractedBlock) => n + Buffer.byteLength(b.text), 0) > 5242880) throw new Error();
         resolve(result as ParserResult);

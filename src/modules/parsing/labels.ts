@@ -22,13 +22,20 @@ export function parseLabel(status: ParseStatus | null) {
   }[status];
 }
 
-// 定位文案（前后端共用）：标题块展示标题文本，页块与段落块按序号生成。
+// 定位文案（前后端共用）：标题块与工作表块展示标签文本，页块 / 段落块 / 行块按序号生成。
 export function locatorText(locator: Pick<Locator, "blockIndex" | "locatorType" | "locatorLabel">): string {
-  if (locator.locatorType === "heading" && locator.locatorLabel) return locator.locatorLabel;
+  if ((locator.locatorType === "heading" || locator.locatorType === "sheet") && locator.locatorLabel) return locator.locatorLabel;
+  if (locator.locatorType === "line") return `第 ${locator.blockIndex} 行`;
   return locator.locatorType === "page" ? `第 ${locator.blockIndex} 页` : `第 ${locator.blockIndex} 段`;
 }
 
-// DOCX 无「页」概念，进度与出处统一按「节/段」表述；PDF 维持「页」。
+// DOCX / Markdown 无「页」概念，进度与出处统一按「节/段」表述；纯文本按「行」，Excel 按「表」；PDF 维持「页」。
 export function unitLabel(sourceType: string | null | undefined): { one: string; count: string } {
-  return sourceType === "docx" ? { one: "节", count: "节/段" } : { one: "页", count: "页" };
+  switch (sourceType) {
+    case "docx": return { one: "节", count: "节/段" };
+    case "md": return { one: "节", count: "节/段" };
+    case "txt": return { one: "行", count: "行" };
+    case "xlsx": return { one: "表", count: "工作表" };
+    default: return { one: "页", count: "页" };
+  }
 }

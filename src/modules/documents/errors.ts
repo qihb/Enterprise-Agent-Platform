@@ -6,7 +6,7 @@ export const errors = {
   permission_denied: [403, "无权执行此操作。"],
   external_blocked: [403, "命中未批准外发或受限资料，已阻止发送到外部模型。"],
   invalid_request: [400, "请求参数无效。"],
-  invalid_pdf: [400, "请选择有效的 PDF 或 DOCX 文件。"],
+  invalid_pdf: [400, "请选择有效的 PDF、DOCX、Markdown、纯文本或 Excel 文件。"],
   too_large: [413, "单个文件不能超过 100 MB。"],
   not_found: [404, "资料不存在或已不可访问。"],
   invalid_type: [400, "资料类型不在受控范围内。"],

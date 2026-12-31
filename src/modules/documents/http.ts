@@ -5,6 +5,9 @@ import { DocumentError, errors, MAX_UPLOAD_BYTES } from "./errors";
 const FORMATS: { sourceType: SourceType; ext: RegExp; mime: string }[] = [
   { sourceType: "pdf", ext: /\.pdf$/i, mime: "application/pdf" },
   { sourceType: "docx", ext: /\.docx$/i, mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+  { sourceType: "md", ext: /\.md$/i, mime: "text/markdown" },
+  { sourceType: "txt", ext: /\.txt$/i, mime: "text/plain" },
+  { sourceType: "xlsx", ext: /\.xlsx$/i, mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
 ];
 
 export function authorize(request: Request, write: boolean) {

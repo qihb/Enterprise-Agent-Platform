@@ -13,12 +13,17 @@ export type SavedFile = {
   sourceType: SourceType;
 };
 
-// 每种格式的魔数：与扩展名/MIME 之外的第三重校验，防止伪装文件落入解析流程。
-const MAGIC: Record<SourceType, Buffer> = {
+// 每种格式的前缀魔数：值存在则比对魔数，是扩展名/MIME 之外的第三重校验。
+// 文本格式（Markdown / 纯文本）无固定魔数，改为拒绝文件头出现 NUL 的二进制伪装；Excel 与 DOCX 同为 OOXML（zip）。
+const MAGIC: Partial<Record<SourceType, Buffer>> = {
   pdf: Buffer.from("%PDF-", "ascii"),
   docx: Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+  xlsx: Buffer.from([0x50, 0x4b, 0x03, 0x04]),
 };
-const HEADER_BYTES = Math.max(...Object.values(MAGIC).map((magic) => magic.length));
+// 读取用于校验的文件头字节数：覆盖 4 字节魔数与文本格式的 NUL 探测。
+const HEADER_BYTES = 8;
+const TEXT_TYPES: ReadonlySet<SourceType> = new Set(["md", "txt"]);
+const STORAGE_KEY = /^(.+)\.(pdf|docx|md|txt|xlsx)\.enc$/;
 
 export interface FileStorage {
   save(body: ReadableStream<Uint8Array> | null, sourceType: SourceType): Promise<SavedFile>;
@@ -34,8 +39,8 @@ export class LocalStorage implements FileStorage {
   }
 
   private path(key: string) {
-    const type = key.endsWith(".pdf.enc") ? "pdf" : key.endsWith(".docx.enc") ? "docx" : null;
-    if (!type || !UUID.test(key.slice(0, -(type.length + 5)))) {
+    const match = STORAGE_KEY.exec(key);
+    if (!match || !UUID.test(match[1])) {
       throw new DocumentError("not_found");
     }
     return join(this.directory, key);
@@ -58,6 +63,7 @@ export class LocalStorage implements FileStorage {
     const storageKey = `${id}.${sourceType}.enc`;
     const temporary = join(this.directory, `${id}.tmp`);
     const magic = MAGIC[sourceType];
+    const text = TEXT_TYPES.has(sourceType);
     const reader = body.getReader();
     let handle: Awaited<ReturnType<typeof open>> | undefined;
     try {
@@ -78,7 +84,11 @@ export class LocalStorage implements FileStorage {
         hash.update(value);
         await handle.writeFile(cipher.update(value));
       }
-      if (header.length < magic.length || !header.subarray(0, magic.length).equals(magic)) {
+      // 文本格式无固定魔数，改为「非空且文件头无 NUL」；其余格式比对魔数。
+      const valid = text
+        ? header.length > 0 && !header.includes(0)
+        : magic !== undefined && header.length >= magic.length && header.subarray(0, magic.length).equals(magic);
+      if (!valid) {
         throw new DocumentError("invalid_pdf");
       }
       await handle.writeFile(cipher.final());

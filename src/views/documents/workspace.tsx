@@ -30,13 +30,20 @@ import { cn } from "@/lib/utils";
 
 const DocumentPreview = dynamic(() => import("./preview").then((module) => module.DocumentPreview), { ssr: false });
 
-// 上传格式白名单：扩展名 + OOXML/PDF MIME，按格式决定 XHR 的 Content-Type。
+// 上传格式白名单：扩展名 + 规范 MIME，按格式决定 XHR 的 Content-Type。
 const UPLOAD_FORMATS: { sourceType: SourceType; ext: RegExp; mime: string }[] = [
   { sourceType: "pdf", ext: /\.pdf$/i, mime: "application/pdf" },
   {
     sourceType: "docx",
     ext: /\.docx$/i,
     mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  },
+  { sourceType: "md", ext: /\.md$/i, mime: "text/markdown" },
+  { sourceType: "txt", ext: /\.txt$/i, mime: "text/plain" },
+  {
+    sourceType: "xlsx",
+    ext: /\.xlsx$/i,
+    mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   },
 ];
 
@@ -45,16 +52,26 @@ export function uploadFormat(name: string): { sourceType: SourceType; mime: stri
   return match ? { sourceType: match.sourceType, mime: match.mime } : null;
 }
 
-// 文件名后缀决定格式徽章底色，视觉上区分 PDF / DOCX。
+// 文件后缀决定格式徽章底色，视觉上区分五种格式。
+const FORMAT_BADGES: Record<SourceType, { label: string; tone: string }> = {
+  pdf: { label: "PDF", tone: "bg-danger-soft text-danger" },
+  docx: { label: "DOCX", tone: "bg-info-soft text-info" },
+  md: { label: "MD", tone: "bg-success-soft text-success" },
+  txt: { label: "TXT", tone: "bg-surface-sunken text-ink-muted" },
+  xlsx: { label: "XLSX", tone: "bg-warning-soft text-warning" },
+};
+
 export function formatBadge(sourceType: SourceType) {
-  return sourceType === "docx" ? { label: "DOCX", tone: "bg-info-soft text-info" } : { label: "PDF", tone: "bg-danger-soft text-danger" };
+  return FORMAT_BADGES[sourceType] ?? FORMAT_BADGES.pdf;
 }
 
 export function validateFile(file: Pick<File, "name" | "size" | "type">): string | null {
   const format = uploadFormat(file.name);
+  // 文本格式可小到 1 字节（如「# A」）；二进制格式由存储层魔数保证最小长度。
+  const minSize = format?.sourceType === "md" || format?.sourceType === "txt" ? 1 : 5;
   if (!format || /[/\\\u0000-\u001f\u007f]/.test(file.name)
-    || file.name.length > 200 || (file.type && file.type !== format.mime) || file.size < 5) {
-    return "请选择有效的 PDF 或 DOCX 文件。";
+    || file.name.length > 200 || (file.type && file.type !== format.mime) || file.size < minSize) {
+    return "请选择有效的 PDF、DOCX、Markdown、纯文本或 Excel 文件。";
   }
   return file.size > MAX_UPLOAD_BYTES ? "单个文件不能超过 100 MB。" : null;
 }
@@ -368,7 +385,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
     const invalid = validateFile(file);
     if (invalid) { toast.error(invalid); return; }
     const format = uploadFormat(file.name);
-    if (!format) { toast.error("请选择有效的 PDF 或 DOCX 文件。"); return; }
+    if (!format) { toast.error("请选择有效的 PDF、DOCX、Markdown、纯文本或 Excel 文件。"); return; }
     if (unavailable || !loaded || !actor) {
       toast.error("请先登录且确保本地保存服务可用后再上传。");
       return;
@@ -608,7 +625,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
           <div>
             <p className="font-mono text-[11px] font-semibold tracking-[0.16em] text-primary uppercase">Knowledge / 资料管理</p>
             <h1 id="project-title" className="mt-2 text-2xl font-bold tracking-tight">资料库<span className="text-primary">.</span></h1>
-            <p className="mt-1 max-w-[76ch] text-sm text-ink-muted">从一份 PDF 或 DOCX 开始，按部门权限安全整理、共享与问答。</p>
+            <p className="mt-1 max-w-[76ch] text-sm text-ink-muted">从一份 PDF、Word、Markdown、纯文本或 Excel 开始，按部门权限安全整理、共享与问答。</p>
           </div>
           <div className="flex flex-col items-end">
             <strong className="font-mono text-3xl leading-none tracking-tight text-ink">{count}</strong>
@@ -663,7 +680,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
           </Alert>
         ) : null}
 
-        <p className="text-sm text-ink-muted">先把资料传上来（PDF / DOCX，默认私有），手动触发解析后即可提问，也可显式发布给本部门共享。</p>
+        <p className="text-sm text-ink-muted">先把资料传上来（PDF / Word / Markdown / 纯文本 / Excel，默认私有），手动触发解析后即可提问，也可显式发布给本部门共享。</p>
 
         <section
           className={cn("flex flex-wrap items-center gap-4 rounded-xl border border-dashed border-line-strong bg-card p-5 transition-colors",
@@ -674,18 +691,18 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
           onDragLeave={() => setDragging(false)}
           onDrop={(event) => {
             event.preventDefault(); setDragging(false);
-            if (event.dataTransfer.files.length > 1) { toast.error("请一次上传一份 PDF 或 DOCX。"); return; }
+            if (event.dataTransfer.files.length > 1) { toast.error("请一次上传一份资料。"); return; }
             select(event.dataTransfer.files[0]);
           }}>
           <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary" aria-hidden="true"><Upload /></span>
           <div className="flex min-w-[220px] flex-1 flex-col gap-0.5">
             <h2 id="upload-title" className="text-[15px] font-semibold">上传资料</h2>
             <p className="text-sm text-ink-muted">{actor && !actor.canUpload ? "暂未开通上传权限，仅已配置人员可上传资料" : "拖拽文件到这里，或从电脑中选择"}</p>
-            <span className="text-xs text-subtle">支持 PDF / DOCX · 单个文件不超过 100 MB · 上传默认私有，发布后才对部门共享</span>
+            <span className="text-xs text-subtle">支持 PDF / Word / Markdown / 纯文本 / Excel · 单个文件不超过 100 MB · 上传默认私有，发布后才对部门共享</span>
           </div>
           <input ref={input} id="document-input" className="sr-only" type="file"
-            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            aria-label="选择 PDF 或 DOCX 文件" disabled={uploadDisabled}
+            accept=".pdf,.docx,.md,.txt,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            aria-label="选择资料文件" disabled={uploadDisabled}
             onChange={(event) => { select(event.target.files?.[0]); event.target.value = ""; }} />
           <Button disabled={uploadDisabled} onClick={() => input.current?.click()}>
             选择文件 <span aria-hidden="true">↗</span>
@@ -871,7 +888,7 @@ export function DocumentWorkspace({ initialUnavailable }: { initialUnavailable: 
                         ? "换个文件名试试。"
                         : actor?.isPlatformAdmin && !actor.canUpload
                           ? "平台管理员默认不查看部门业务正文，可前往「权限配置」分配上传权与部门管理员。"
-                          : "上传第一份 PDF 或 DOCX，或等待部门管理员发布部门资料。"}
+                          : "上传第一份资料，或等待部门管理员发布部门资料。"}
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
